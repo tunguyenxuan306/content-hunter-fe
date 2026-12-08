@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import {
   Bell,
   CheckCircle2,
@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { AuthPanel } from "./ManagementWorkspace";
 import { ApiError, apiRequest } from "@/lib/api";
 
@@ -26,12 +27,16 @@ type Summary = {
   facebook_page_connected: boolean;
   upcoming: Array<{ id: string; content: string; source_name: string; scheduled_at: string }>;
 };
+type UserProfile = { email: string; full_name: string; role: string };
 
 export default function Dashboard({ locale }: { locale: string }) {
   const t = useTranslations();
+  const router = useRouter();
   const [token, setToken] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [search, setSearch] = useState("");
   const [error, setError] = useState(false);
   useEffect(() => {
     setToken(localStorage.getItem("content-hunter-token"));
@@ -39,17 +44,34 @@ export default function Dashboard({ locale }: { locale: string }) {
   }, []);
   useEffect(() => {
     if (!token) return;
-    apiRequest<Summary>("/api/dashboard/summary", token)
-      .then(setSummary)
+    Promise.all([
+      apiRequest<Summary>("/api/dashboard/summary", token),
+      apiRequest<UserProfile>("/api/auth/me", token),
+    ])
+      .then(([dashboard, user]) => { setSummary(dashboard); setProfile(user); })
       .catch((reason: unknown) => {
         if (reason instanceof ApiError && reason.status === 401) {
           localStorage.removeItem("content-hunter-token");
           setToken(null);
+          window.dispatchEvent(new Event("content-hunter-auth"));
         } else {
           setError(true);
         }
       });
   }, [token]);
+
+  function searchContent(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = search.trim();
+    router.push(`/${locale}/content${value ? `?search=${encodeURIComponent(value)}` : ""}`);
+  }
+
+  function logout() {
+    localStorage.removeItem("content-hunter-token");
+    setToken(null);
+    setProfile(null);
+    window.dispatchEvent(new Event("content-hunter-auth"));
+  }
   const metrics = [
     ["collectedToday", summary?.collected_today ?? 0, "bg-blue-50 text-blue-700"],
     ["awaitingReview", summary?.pending_review ?? 0, "bg-amber-50 text-amber-700"],
@@ -64,17 +86,24 @@ export default function Dashboard({ locale }: { locale: string }) {
     <main className="min-h-screen bg-[#f4f7fb]">
       <section>
         <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200 bg-white px-5 lg:px-8">
-          <div className="relative hidden w-full max-w-md md:block">
-            <input aria-label={t("dashboard.search")} placeholder={t("dashboard.search")} className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-4 text-sm outline-none focus:border-blue-400" />
-          </div>
+          <form onSubmit={searchContent} className="relative hidden w-full max-w-md md:block">
+            <input value={search} onChange={(event) => setSearch(event.target.value)} aria-label={t("dashboard.search")} placeholder={t("dashboard.search")} className="h-10 w-full rounded-lg border border-slate-200 bg-slate-50 px-4 pr-20 text-sm outline-none focus:border-blue-400" />
+            <button type="submit" className="absolute right-1 top-1 h-8 rounded-md bg-slate-900 px-3 text-xs font-medium text-white">{locale === "vi" ? "Tìm" : "Search"}</button>
+          </form>
           <div className="flex items-center gap-3">
             <Link href={`/${locale === "vi" ? "en" : "vi"}/dashboard`} className="flex h-10 items-center gap-2 rounded-lg border border-slate-200 px-3 text-sm font-medium text-slate-700">
               {locale === "vi" ? "VI" : "EN"}<ChevronDown size={14} />
             </Link>
-            <button aria-label={t("nav.notifications")} className="relative grid h-10 w-10 place-items-center rounded-lg border border-slate-200 text-slate-600">
-              <Bell size={18} /><span className="absolute right-2 top-2 h-2 w-2 rounded-full border-2 border-white bg-blue-600" />
-            </button>
-            <div className="grid h-10 w-10 place-items-center rounded-full bg-slate-900 text-sm font-semibold text-white">AM</div>
+            <Link href={`/${locale}/notifications`} aria-label={t("nav.notifications")} className="grid h-10 w-10 place-items-center rounded-lg border border-slate-200 text-slate-600"><Bell size={18} /></Link>
+            <details className="relative">
+              <summary role="button" aria-label={locale === "vi" ? "Tài khoản" : "Account"} className="grid h-10 w-10 cursor-pointer list-none place-items-center rounded-full bg-slate-900 text-xs font-semibold text-white">{profile?.full_name.split(/\s+/).slice(-1)[0]?.slice(0, 2).toUpperCase() ?? "…"}</summary>
+              <div className="absolute right-0 top-12 z-30 w-64 rounded-xl border border-slate-200 bg-white p-4 shadow-lg">
+                <p className="truncate text-sm font-semibold text-slate-900">{profile?.full_name ?? t("common.loading")}</p>
+                <p className="mt-1 truncate text-xs text-slate-500">{profile?.email}</p>
+                <p className="mt-2 text-xs text-slate-500">{profile?.role}</p>
+                <button type="button" onClick={logout} className="mt-4 w-full rounded-lg border px-3 py-2 text-left text-sm text-red-700">{locale === "vi" ? "Đăng xuất" : "Log out"}</button>
+              </div>
+            </details>
           </div>
         </header>
 

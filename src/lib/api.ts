@@ -39,6 +39,38 @@ export async function apiRequest<T>(
   return response.json() as Promise<T>;
 }
 
+export function apiUpload<T>(
+  path: string,
+  token: string,
+  body: FormData,
+  onProgress: (loaded: number, total: number) => void,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE}${path}`);
+    xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    xhr.timeout = 120_000;
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress(event.loaded, event.total);
+    };
+    xhr.onerror = () => reject(new ApiError(0, "network_error", "Upload request failed"));
+    xhr.ontimeout = () => reject(new ApiError(0, "upload_timeout", "Upload timed out"));
+    xhr.onabort = () => reject(new ApiError(0, "upload_aborted", "Upload was cancelled"));
+    xhr.onload = () => {
+      let payload: unknown;
+      try { payload = JSON.parse(xhr.responseText); } catch { payload = undefined; }
+      if (xhr.status < 200 || xhr.status >= 300) {
+        const body = payload as { error?: { code?: string; message?: unknown } } | undefined;
+        const message = typeof body?.error?.message === "string" ? body.error.message : xhr.statusText;
+        reject(new ApiError(xhr.status, body?.error?.code ?? "http_error", message));
+        return;
+      }
+      resolve(payload as T);
+    };
+    xhr.send(body);
+  });
+}
+
 export function apiUrl(path: string) {
   return `${API_BASE}${path}`;
 }

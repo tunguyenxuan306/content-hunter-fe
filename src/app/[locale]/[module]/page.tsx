@@ -12,16 +12,16 @@ export default async function ModulePage({
   searchParams,
 }: {
   params: Promise<{ locale: "vi" | "en"; module: string }>;
-  searchParams: Promise<{ id?: string }>;
+  searchParams: Promise<{ id?: string; search?: string }>;
 }) {
   const { locale, module } = await params;
-  const { id } = await searchParams;
+  const { id, search } = await searchParams;
   if (module === "calendar" || module === "publishing" || module === "history") {
     return <PublishingWorkspace locale={locale} mode={module === "calendar" ? "calendar" : module === "history" ? "history" : "publishing"} />;
   }
   if (module === "notifications") return <NotificationsWorkspace locale={locale} />;
   if ((workspaceModules as readonly string[]).includes(module)) {
-    return <ManagementWorkspace locale={locale} moduleKey={module as (typeof workspaceModules)[number]} initialPostId={id ?? null} />;
+    return <ManagementWorkspace locale={locale} moduleKey={module as (typeof workspaceModules)[number]} initialPostId={id ?? null} initialSearch={search ?? ""} />;
   }
   if (!(translatedModules as readonly string[]).includes(module)) notFound();
 

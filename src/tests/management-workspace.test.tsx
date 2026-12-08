@@ -37,10 +37,10 @@ const post = {
 };
 const fetchMock = vi.fn();
 
-function renderWorkspace(moduleKey: "sources" | "content" | "editor" | "approvals", locale = "en") {
+function renderWorkspace(moduleKey: "sources" | "content" | "media" | "editor" | "approvals", locale = "en", initialSearch = "") {
   return render(
     <NextIntlClientProvider locale={locale} messages={locale === "vi" ? viMessages : en}>
-      <ManagementWorkspace locale={locale} moduleKey={moduleKey} initialPostId={moduleKey === "editor" ? post.id : null} />
+      <ManagementWorkspace locale={locale} moduleKey={moduleKey} initialPostId={moduleKey === "editor" ? post.id : null} initialSearch={initialSearch} />
     </NextIntlClientProvider>,
   );
 }
@@ -55,6 +55,7 @@ beforeEach(() => {
     const url = String(input);
     if (url.endsWith("/api/sources") && (!init?.method || init.method === "GET")) return jsonResponse([source]);
     if (url.includes("/api/posts?")) return jsonResponse({ items: [post], total: 1, page: 1, page_size: 20, pages: 1 });
+    if (url.startsWith("/api/media?")) return jsonResponse({ items: [], total: 0, page: 1, page_size: 30, pages: 0, storage_usage_bytes: 0 });
     if (url.endsWith("/api/media?page=1&page_size=100")) return jsonResponse({ items: [], total: 0, page: 1, page_size: 100, pages: 0, storage_usage_bytes: 0 });
     if (url.endsWith("/api/approvals")) return jsonResponse([post]);
     if (url.endsWith("/api/posts/post-1") && init?.method === "PATCH") return jsonResponse({ ...post, edited_content: "Edited", edit_version: 1 });
@@ -91,6 +92,22 @@ describe("management workspace", () => {
     fireEvent.change(screen.getByPlaceholderText("Search content"), { target: { value: "campaign" } });
     fireEvent.click(screen.getByRole("button", { name: /Search/ }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("search=campaign"))).toBe(true));
+  });
+
+  it("applies a search query opened from the dashboard", async () => {
+    renderWorkspace("content", "en", "campaign");
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes("search=campaign"))).toBe(true));
+    expect(screen.getByPlaceholderText("Search content")).toHaveValue("campaign");
+  });
+
+  it("applies media type and sort to the complete server-side library", async () => {
+    renderWorkspace("media");
+    await screen.findByPlaceholderText("Search files");
+    fireEvent.change(screen.getByRole("combobox", { name: "Sort media library" }), { target: { value: "name" } });
+    fireEvent.change(screen.getByDisplayValue("All files"), { target: { value: "image" } });
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url]) =>
+      String(url).includes("media_type=image") && String(url).includes("sort=name"),
+    )).toBe(true));
   });
 
   it("saves the editor with the expected version and leaves original content intact", async () => {

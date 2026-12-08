@@ -4,7 +4,8 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import Image from "next/image";
-import { ApiError, apiRequest, apiUrl } from "@/lib/api";
+import { ApiError, apiRequest, apiUpload, apiUrl } from "@/lib/api";
+import MediaImageEditor from "@/components/MediaImageEditor";
 
 type ModuleKey = "sources" | "content" | "media" | "editor" | "approvals";
 type Source = {
@@ -33,6 +34,7 @@ type Media = {
   post_id: string | null;
   thumbnail_url: string;
   file_url: string;
+  created_at: string;
 };
 type Post = {
   id: string;
@@ -138,19 +140,33 @@ function AuthenticatedImage({ token, path, alt }: { token: string; path: string;
 
 function AuthenticatedVideo({ token, path }: { token: string; path: string }) {
   const [src, setSrc] = useState("");
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let objectUrl = "";
     const controller = new AbortController();
+    setSrc("");
+    setFailed(false);
     fetch(apiUrl(path), { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
       .then((response) => { if (!response.ok) throw new Error("Video request failed"); return response.blob(); })
-      .then((blob) => { objectUrl = URL.createObjectURL(blob); setSrc(objectUrl); })
-      .catch(() => setSrc(""));
+      .then((blob) => {
+        if (!blob.type.startsWith("video/")) throw new Error("Response is not a video");
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
     return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
   }, [path, token]);
-  return src ? <video src={src} controls playsInline className="h-full w-full bg-black object-contain" /> : <div className="grid h-full w-full place-items-center bg-slate-100 text-xs text-slate-500">Video</div>;
+  return src ? <video src={src} controls playsInline preload="metadata" className="h-full w-full bg-black object-contain" /> : <div role={failed ? "alert" : undefined} className="grid h-full w-full place-items-center bg-slate-100 p-3 text-center text-xs text-slate-500">{failed ? "Video unavailable" : "Loading video…"}</div>;
 }
 
-export default function ManagementWorkspace({ locale, moduleKey, initialPostId }: { locale: string; moduleKey: ModuleKey; initialPostId?: string | null }) {
+function VideoMediaTile({ asset, onOpen, locale }: { asset: Media; onOpen: () => void; locale: string }) {
+  return <button type="button" onClick={onOpen} aria-label={`${locale === "vi" ? "Xem trước video" : "Preview video"}: ${asset.file_name}`} className="absolute inset-0 grid place-items-center bg-slate-950 text-white">
+    <span className="grid h-12 w-12 place-items-center rounded-full bg-white/20 text-2xl">▶</span>
+    <span className="absolute bottom-3 left-3 right-3 truncate text-left text-xs">{asset.file_name}</span>
+  </button>;
+}
+
+export default function ManagementWorkspace({ locale, moduleKey, initialPostId, initialSearch = "" }: { locale: string; moduleKey: ModuleKey; initialPostId?: string | null; initialSearch?: string }) {
   const t = useTranslations();
   const [token, setToken] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
@@ -162,10 +178,16 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
   const [media, setMedia] = useState<Media[]>([]);
   const [mediaSearch, setMediaSearch] = useState("");
   const [mediaFilter, setMediaFilter] = useState("all");
+  const [mediaSort, setMediaSort] = useState("newest");
   const [mediaSelection, setMediaSelection] = useState<string[]>([]);
   const [previewMedia, setPreviewMedia] = useState<Media | null>(null);
+  const [editingMedia, setEditingMedia] = useState<Media | null>(null);
+  const [renamingMedia, setRenamingMedia] = useState<Media | null>(null);
+  const [renameValue, setRenameValue] = useState("");
   const [uploadProgress, setUploadProgress] = useState("");
   const [storageUsage, setStorageUsage] = useState(0);
+  const [mediaPage, setMediaPage] = useState(1);
+  const [mediaPages, setMediaPages] = useState(1);
   const [page, setPage] = useState(1);
   const [pages, setPages] = useState(1);
   const [total, setTotal] = useState(0);
@@ -226,11 +248,21 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
     setPages(Math.max(result.pages, 1));
     setTotal(result.total);
   }, [page, request]);
-  const loadMedia = useCallback(async () => {
-    const result = await request<Page<Media>>("/api/media?page=1&page_size=100");
+  const loadMedia = useCallback(async (targetPage = 1, search = "") => {
+    const params = new URLSearchParams({
+      page: String(targetPage),
+      page_size: "30",
+      media_type: mediaFilter,
+      sort: mediaSort,
+    });
+    if (search.trim()) params.set("search", search.trim());
+    const result = await request<Page<Media>>(`/api/media?${params}`);
     setMedia(result.items);
+    setMediaSelection([]);
     setStorageUsage(result.storage_usage_bytes ?? 0);
-  }, [request]);
+    setMediaPage(result.page);
+    setMediaPages(Math.max(result.pages, 1));
+  }, [mediaFilter, mediaSort, request]);
 
   const refresh = useCallback(async () => {
     setError("");
@@ -265,10 +297,13 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
     if (token) void refresh();
   }, [refresh, token]);
 
-  const visibleMedia = media.filter((asset) =>
-    asset.file_name.toLowerCase().includes(mediaSearch.trim().toLowerCase()) &&
-    (mediaFilter === "all" || (mediaFilter === "video") === asset.mime_type.startsWith("video/")),
-  );
+  const visibleMedia = media;
+
+  useEffect(() => {
+    if (moduleKey !== "media" || !token) return;
+    const timer = window.setTimeout(() => { void loadMedia(1, mediaSearch); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [loadMedia, mediaFilter, mediaSearch, mediaSort, moduleKey, token]);
 
   useEffect(() => {
     if (moduleKey !== "editor" || !posts.length) return;
@@ -364,7 +399,10 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
       await Promise.all([loadPosts(1), loadMedia()]);
     } catch (reason) {
       setError(reason instanceof ApiError && reason.status === 415 ? t("workspace.media.invalidMedia") :
-        reason instanceof ApiError && reason.code === "duplicate_media" ? t("workspace.media.duplicate") : t("common.serverError"));
+        reason instanceof ApiError && reason.code === "duplicate_media" ? t("workspace.media.duplicate") :
+          reason instanceof ApiError && reason.status === 503
+            ? (locale === "vi" ? "Chưa cấu hình kho lưu trữ media bền vững trên máy chủ." : "Persistent media storage is not configured on the server.")
+            : t("common.serverError"));
     } finally {
       setBusy(false);
     }
@@ -379,6 +417,17 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
       setError(locale === "vi" ? "Vui lòng chọn ít nhất một tệp ảnh hoặc video." : "Choose at least one image or video.");
       return;
     }
+    const oversized = files.filter((file) => file.size > 10 * 1024 * 1024);
+    if (oversized.length) {
+      setError(locale === "vi"
+        ? `Mỗi tệp tối đa 10 MB: ${oversized.map((file) => file.name).join(", ")}`
+        : `Each file must be 10 MB or less: ${oversized.map((file) => file.name).join(", ")}`);
+      return;
+    }
+    if (files.length > 20) {
+      setError(locale === "vi" ? "Mỗi lần chỉ tải tối đa 20 tệp." : "Upload up to 20 files at a time.");
+      return;
+    }
     const permissionNote = String(data.get("usage_permissions") || "").trim();
     try {
       setBusy(true);
@@ -388,24 +437,33 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
       const failed: string[] = [];
       // Upload sequentially to avoid overloading a local server with large files.
       for (const [index, file] of files.entries()) {
-        setUploadProgress(`${index + 1}/${files.length}: ${file.name}`);
+        setUploadProgress(`${index + 1}/${files.length}: ${file.name} · 0%`);
         const upload = new FormData();
         upload.set("file", file);
         upload.set("usage_permissions", permissionNote);
         upload.set("confirm_rights", "true");
         try {
-          await request<Media>("/api/media/upload", { method: "POST", body: upload });
+          await apiUpload<Media>("/api/media/upload", token!, upload, (loaded, total) => {
+            const percent = total ? Math.floor(loaded / total * 100) : 0;
+            setUploadProgress(`${index + 1}/${files.length}: ${file.name} · ${percent}%`);
+          });
           uploaded += 1;
         } catch (reason) {
+          if (reason instanceof ApiError && reason.status === 401) {
+            localStorage.removeItem("content-hunter-token");
+            setToken(null);
+          }
           if (reason instanceof ApiError && reason.code === "duplicate_media") failed.push(`${file.name}: ${t("workspace.media.duplicate")}`);
           else if (reason instanceof ApiError && reason.status === 415) failed.push(`${file.name}: ${t("workspace.media.invalidMedia")}`);
+          else if (reason instanceof ApiError && reason.status === 413) failed.push(`${file.name}: ${locale === "vi" ? "Tệp vượt quá giới hạn 10 MB." : "File exceeds the 10 MB upload limit."}`);
+          else if (reason instanceof ApiError && reason.status === 503) failed.push(`${file.name}: ${locale === "vi" ? "Chưa cấu hình kho lưu trữ media bền vững trên máy chủ." : "Persistent media storage is not configured on the server."}`);
           else failed.push(`${file.name}: ${locale === "vi" ? "Tải lên thất bại" : "Upload failed"}`);
         }
       }
       if (uploaded) {
         setNotice(locale === "vi" ? `Đã tải lên ${uploaded}/${files.length} tệp.` : `Uploaded ${uploaded}/${files.length} files.`);
         form.reset();
-        await loadMedia();
+        await loadMedia(1, mediaSearch);
       }
       if (failed.length) setError(failed.join("\n"));
     } catch {
@@ -413,6 +471,54 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
     } finally {
       setBusy(false);
       setUploadProgress("");
+    }
+  }
+
+  async function saveEditedMedia(file: File, usagePermissions: string) {
+    const upload = new FormData();
+    upload.set("file", file);
+    upload.set("usage_permissions", usagePermissions);
+    upload.set("confirm_rights", "true");
+    setBusy(true);
+    setError("");
+    try {
+      await request<Media>("/api/media/upload", { method: "POST", body: upload });
+      setNotice(locale === "vi" ? "Đã lưu ảnh chỉnh sửa thành một tệp mới." : "Saved the edited image as a new file.");
+      setEditingMedia(null);
+      await loadMedia(1, mediaSearch);
+    } catch (reason) {
+      setError(reason instanceof ApiError && reason.code === "duplicate_media"
+        ? t("workspace.media.duplicate")
+        : reason instanceof ApiError && reason.status === 503
+          ? (locale === "vi" ? "Chưa cấu hình kho lưu trữ media bền vững trên máy chủ." : "Persistent media storage is not configured on the server.")
+          : t("common.serverError"));
+      throw reason;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function renameMedia() {
+    if (!renamingMedia) return;
+    const fileName = renameValue.trim();
+    if (!fileName) {
+      setError(locale === "vi" ? "Tên tệp không được để trống." : "File name cannot be empty.");
+      return;
+    }
+    setBusy(true);
+    setError("");
+    try {
+      await request<Media>(`/api/media/${renamingMedia.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ file_name: fileName }),
+      });
+      setRenamingMedia(null);
+      setNotice(locale === "vi" ? "Đã đổi tên tệp." : "File renamed.");
+      await loadMedia(mediaPage, mediaSearch);
+    } catch {
+      setError(t("common.serverError"));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -521,7 +627,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
           <>
             <section className="rounded-xl border border-slate-200 bg-white p-4">
               <form onSubmit={(event) => { event.preventDefault(); void loadPosts(1); }} className="grid gap-3 md:grid-cols-3 lg:grid-cols-6">
-                <input name="content-search" placeholder={t("workspace.content.search")} className="rounded-lg border p-2 text-sm" />
+                <input name="content-search" defaultValue={initialSearch} placeholder={t("workspace.content.search")} className="rounded-lg border p-2 text-sm" />
                 <select name="content-source" className="rounded-lg border p-2 text-sm"><option value="">{t("workspace.content.allSources")}</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}</select>
                 <select name="content-status" className="rounded-lg border p-2 text-sm"><option value="">{t("workspace.content.allStatuses")}</option>{["COLLECTED", "PENDING_REVIEW", "EDITING", "APPROVED", "REJECTED", "ARCHIVED"].map((item) => <option key={item} value={item}>{t(`workspace.content.${statusKey(item)}`)}</option>)}</select>
                 <input name="content-keyword" placeholder={t("workspace.content.keyword")} className="rounded-lg border p-2 text-sm" />
@@ -586,6 +692,11 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
             <section className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-3">
               <input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder={locale === "vi" ? "Tìm tệp" : "Search files"} className="min-w-48 flex-1 rounded-lg border p-2 text-sm" />
               <select value={mediaFilter} onChange={(event) => setMediaFilter(event.target.value)} className="rounded-lg border p-2 text-sm"><option value="all">{locale === "vi" ? "Tất cả tệp" : "All files"}</option><option value="image">{locale === "vi" ? "Hình ảnh" : "Images"}</option><option value="video">{locale === "vi" ? "Video" : "Videos"}</option></select>
+              <select value={mediaSort} onChange={(event) => setMediaSort(event.target.value)} aria-label={locale === "vi" ? "Sắp xếp thư viện" : "Sort media library"} className="rounded-lg border p-2 text-sm"><option value="newest">{locale === "vi" ? "Mới nhất" : "Newest"}</option><option value="oldest">{locale === "vi" ? "Cũ nhất" : "Oldest"}</option><option value="name">{locale === "vi" ? "Tên tệp" : "File name"}</option></select>
+              <div className="flex rounded-lg border p-1" role="group" aria-label={locale === "vi" ? "Kiểu hiển thị" : "Display mode"}>
+                <button type="button" aria-pressed={view === "grid"} onClick={() => setView("grid")} className={`rounded px-2 py-1 text-xs ${view === "grid" ? "bg-slate-900 text-white" : ""}`}>{locale === "vi" ? "Lưới" : "Grid"}</button>
+                <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} className={`rounded px-2 py-1 text-xs ${view === "list" ? "bg-slate-900 text-white" : ""}`}>{locale === "vi" ? "Danh sách" : "List"}</button>
+              </div>
               <button disabled={!mediaSelection.length || busy} onClick={async () => {
                 const removable = media.filter((asset) => mediaSelection.includes(asset.id) && !asset.post_id);
                 if (!removable.length || !window.confirm(t("common.confirm"))) return;
@@ -594,20 +705,27 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId }
                   for (const asset of removable) await request(`/api/media/${asset.id}`, { method: "DELETE" });
                   setMediaSelection([]);
                   setNotice(locale === "vi" ? `Đã xóa ${removable.length} tệp.` : `Deleted ${removable.length} files.`);
-                  await loadMedia();
+                  await loadMedia(mediaPage, mediaSearch);
                 } catch { setError(t("common.serverError")); await loadMedia(); }
                 finally { setBusy(false); }
               }} className="rounded border px-3 py-2 text-xs text-red-700 disabled:opacity-40">{locale === "vi" ? "Xóa mục đã chọn" : "Delete selected"} ({mediaSelection.length})</button>
             </section>
-            {visibleMedia.length ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-              {visibleMedia.map((asset) => <article key={asset.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
-                <div className="relative aspect-square"><label className="absolute left-2 top-2 z-10 rounded bg-white/90 p-1"><input type="checkbox" checked={mediaSelection.includes(asset.id)} onChange={() => setMediaSelection((current) => current.includes(asset.id) ? current.filter((id) => id !== asset.id) : [...current, asset.id])} aria-label={`${locale === "vi" ? "Chọn" : "Select"} ${asset.file_name}`} /></label>{asset.mime_type.startsWith("video/") ? <AuthenticatedVideo token={token} path={asset.file_url} /> : <button onClick={() => setPreviewMedia(asset)} className="absolute inset-0 h-full w-full"><AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} /></button>}{asset.mime_type.startsWith("video/") && <button onClick={() => setPreviewMedia(asset)} className="absolute bottom-2 right-2 rounded bg-white/90 px-2 py-1 text-xs">{locale === "vi" ? "Phóng to" : "Preview"}</button>}</div>
-                <div className="space-y-1 p-3"><p className="truncate text-sm font-medium">{asset.file_name}</p><p className="text-xs text-slate-500">{asset.width} × {asset.height} · {(asset.size_bytes / 1024).toFixed(0)} KB</p><p className="text-xs text-slate-500">{asset.usage_permissions}</p>
-                  <button disabled={Boolean(asset.post_id)} onClick={() => window.confirm(t("common.confirm")) && void action(`/api/media/${asset.id}`, "DELETE")} className="mt-2 rounded border px-2 py-1 text-xs disabled:opacity-40">{t("workspace.media.delete")}</button>
+            {visibleMedia.length ? <div className={view === "grid" ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" : "space-y-3"}>
+              {visibleMedia.map((asset) => <article key={asset.id} className={`overflow-hidden rounded-xl border border-slate-200 bg-white ${view === "list" ? "flex flex-col sm:flex-row" : ""}`}>
+                <div className={`relative ${view === "grid" ? "aspect-square" : "h-48 sm:h-36 sm:w-56 sm:shrink-0"}`}><label className="absolute left-2 top-2 z-10 rounded bg-white/90 p-1"><input type="checkbox" checked={mediaSelection.includes(asset.id)} onChange={() => setMediaSelection((current) => current.includes(asset.id) ? current.filter((id) => id !== asset.id) : [...current, asset.id])} aria-label={`${locale === "vi" ? "Chọn" : "Select"} ${asset.file_name}`} /></label>{asset.mime_type.startsWith("video/") ? <VideoMediaTile asset={asset} onOpen={() => setPreviewMedia(asset)} locale={locale} /> : <button type="button" onClick={() => setPreviewMedia(asset)} className="absolute inset-0 h-full w-full"><AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} /></button>}</div>
+                <div className={`min-w-0 space-y-2 p-3 ${view === "list" ? "flex-1" : ""}`}><div><p className="truncate text-sm font-medium">{asset.file_name}</p><p className="text-xs text-slate-500">{asset.width && asset.height ? `${asset.width} × ${asset.height} · ` : ""}{(asset.size_bytes / 1024 / 1024).toFixed(2)} MB · {new Date(asset.created_at).toLocaleDateString(locale)}</p></div><p className="line-clamp-2 text-xs text-slate-500">{asset.usage_permissions}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {!asset.mime_type.startsWith("video/") && <button type="button" onClick={() => setEditingMedia(asset)} className="rounded border px-2 py-1 text-xs">{locale === "vi" ? "Chỉnh ảnh" : "Edit image"}</button>}
+                    <button type="button" onClick={() => { setRenamingMedia(asset); setRenameValue(asset.file_name); setError(""); }} className="rounded border px-2 py-1 text-xs">{locale === "vi" ? "Đổi tên" : "Rename"}</button>
+                    <button type="button" disabled={Boolean(asset.post_id)} onClick={() => window.confirm(t("common.confirm")) && void action(`/api/media/${asset.id}`, "DELETE")} className="rounded border px-2 py-1 text-xs disabled:opacity-40">{t("workspace.media.delete")}</button>
+                  </div>
                 </div>
               </article>)}
             </div> : <EmptyState text={media.length ? (locale === "vi" ? "Không có tệp phù hợp với bộ lọc." : "No files match these filters.") : t("workspace.media.noMedia")} />}
+            <Pagination page={mediaPage} pages={mediaPages} onPage={(value) => void loadMedia(value, mediaSearch)} t={t} />
             {previewMedia && <div role="dialog" aria-modal="true" aria-label={previewMedia.file_name} onClick={() => setPreviewMedia(null)} className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-5"><button className="absolute right-5 top-5 rounded bg-white px-3 py-2 text-sm">{locale === "vi" ? "Đóng" : "Close"}</button><div onClick={(event) => event.stopPropagation()} className="h-[75vh] w-[85vw] max-w-5xl rounded bg-black">{previewMedia.mime_type.startsWith("video/") ? <AuthenticatedVideo token={token} path={previewMedia.file_url} /> : <AuthenticatedImage token={token} path={previewMedia.file_url} alt={previewMedia.file_name} />}</div></div>}
+            {editingMedia && <MediaImageEditor asset={editingMedia} token={token} locale={locale} onClose={() => setEditingMedia(null)} onSave={saveEditedMedia} />}
+            {renamingMedia && <div role="dialog" aria-modal="true" aria-label={locale === "vi" ? "Đổi tên tệp" : "Rename file"} onClick={() => setRenamingMedia(null)} className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/60 p-4"><form onSubmit={(event) => { event.preventDefault(); void renameMedia(); }} onClick={(event) => event.stopPropagation()} className="w-full max-w-md space-y-4 rounded-xl bg-white p-5 shadow-xl"><h2 className="font-semibold">{locale === "vi" ? "Đổi tên tệp" : "Rename file"}</h2><input autoFocus value={renameValue} onChange={(event) => setRenameValue(event.target.value)} maxLength={255} required className="w-full rounded-lg border p-2.5" /><div className="flex justify-end gap-2"><button type="button" onClick={() => setRenamingMedia(null)} className="rounded border px-3 py-2 text-sm">{t("common.cancel")}</button><button disabled={busy} className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{t("common.save")}</button></div></form></div>}
           </>
         )}
 
@@ -793,7 +911,7 @@ function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelec
       }} className="max-w-56 rounded border p-2 text-xs">{posts.map((post) => <option key={post.id} value={post.id}>{post.source_name} · {post.external_post_id}</option>)}</select></div>
       <p className="whitespace-pre-wrap text-sm text-slate-700">{selectedPost.original_content}</p>
       <div className="text-xs text-slate-500">{w("source")}: {selectedPost.source_name} · {selectedPost.external_post_id}<br /><a className="text-blue-600" href={selectedPost.source_url} target="_blank" rel="noreferrer">{w("sourceLink")}</a></div>
-      {selectedPost.media.length > 0 && <div className="grid grid-cols-2 gap-2">{selectedPost.media.map((asset) => <div key={asset.id} className="aspect-square overflow-hidden rounded-lg">{asset.mime_type.startsWith("video/") ? <AuthenticatedVideo token={token} path={asset.file_url} /> : <AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} />}</div>)}</div>}
+      {selectedPost.media.length > 0 && <div className="grid grid-cols-2 gap-2">{selectedPost.media.map((asset) => <div key={asset.id} className="aspect-square overflow-hidden rounded-lg">{asset.mime_type.startsWith("video/") ? <div className="grid h-full place-items-center bg-slate-950 text-white">▶ Video</div> : <AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} />}</div>)}</div>}
     </section>
     <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
       <h2 className="font-semibold">{w("edited")}</h2>
@@ -805,7 +923,7 @@ function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelec
           {media.map((asset) => {
             const checked = selectedMedia.includes(asset.id);
             return <label key={asset.id} className={`relative aspect-square cursor-pointer overflow-hidden rounded-lg border-2 ${checked ? "border-blue-600" : "border-transparent"}`}>
-              {asset.mime_type.startsWith("video/") ? <AuthenticatedVideo token={token} path={asset.file_url} /> : <AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} />}
+              {asset.mime_type.startsWith("video/") ? <div className="grid h-full place-items-center bg-slate-950 text-white">▶ Video</div> : <AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} />}
               <input type="checkbox" checked={checked} onChange={() => {
                 onSelectedMedia(checked ? selectedMedia.filter((id) => id !== asset.id) : [...selectedMedia, asset.id]);
                 onDirty();
