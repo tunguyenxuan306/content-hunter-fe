@@ -1,0 +1,83 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import {
+  Bell, CalendarDays, CheckCircle2, Clock3, Image as ImageIcon,
+  LayoutDashboard, Library, Link2, PenSquare, Settings, Share2,
+} from "lucide-react";
+
+const items = [
+  ["dashboard", "dashboard", LayoutDashboard],
+  ["sources", "sources", Link2],
+  ["content", "content", Library],
+  ["media", "media", ImageIcon],
+  ["editor", "editor", PenSquare],
+  ["approvals", "approvals", CheckCircle2],
+  ["calendar", "calendar", CalendarDays],
+  ["publishing", "publishing", CalendarDays],
+  ["history", "history", Clock3],
+  ["notifications", "notifications", Bell],
+  ["facebookSettings", "settings/facebook", Link2],
+  ["settings", "settings", Settings],
+] as const;
+
+export default function WorkspaceShell({ locale, children }: { locale: string; children: React.ReactNode }) {
+  const pathname = usePathname();
+  const [authenticated, setAuthenticated] = useState(false);
+  useEffect(() => {
+    const sync = () => setAuthenticated(Boolean(localStorage.getItem("content-hunter-token")));
+    sync();
+    window.addEventListener("content-hunter-auth", sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener("content-hunter-auth", sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+
+  if (!authenticated) return <>{children}</>;
+  const label = (key: string) => ({
+    dashboard: locale === "vi" ? "Tổng quan" : "Dashboard",
+    sources: locale === "vi" ? "Nguồn nội dung" : "Sources",
+    content: locale === "vi" ? "Thư viện nội dung" : "Content library",
+    media: locale === "vi" ? "Thư viện media" : "Media library",
+    editor: locale === "vi" ? "Biên tập" : "Editor",
+    approvals: locale === "vi" ? "Duyệt nội dung" : "Approvals",
+    calendar: locale === "vi" ? "Lịch" : "Calendar",
+    publishing: locale === "vi" ? "Lên lịch đăng" : "Scheduling",
+    history: locale === "vi" ? "Lịch sử đăng" : "History",
+    notifications: locale === "vi" ? "Thông báo" : "Notifications",
+    facebookSettings: "Facebook",
+    settings: locale === "vi" ? "Cài đặt" : "Settings",
+  } as Record<string, string>)[key] ?? key;
+  const active = (route: string) => route === "dashboard"
+    ? pathname === `/${locale}/dashboard`
+    : pathname === `/${locale}/${route}` || pathname.startsWith(`/${locale}/${route}/`);
+
+  return <>
+    <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-slate-200 bg-white px-3 py-5 lg:flex">
+      <Link href={`/${locale}/dashboard`} className="mb-5 flex items-center gap-3 px-2">
+        <span className="grid h-10 w-10 place-items-center rounded-xl bg-blue-600 text-white"><Share2 size={20} /></span>
+        <span><strong className="block text-sm text-slate-900">Content Hunter</strong><small className="text-xs text-slate-500">Social Workspace</small></span>
+      </Link>
+      <nav aria-label={locale === "vi" ? "Điều hướng chính" : "Main navigation"} className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+        {items.map(([key, route, Icon]) => <Link key={key} href={`/${locale}/${route}`} aria-current={active(route) ? "page" : undefined}
+          className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm transition ${active(route) ? "bg-blue-50 font-semibold text-blue-700" : "text-slate-600 hover:bg-slate-50 hover:text-slate-900"}`}>
+          <Icon size={18} />{label(key)}
+        </Link>)}
+      </nav>
+      <Link href={`/${locale === "vi" ? "en" : "vi"}${pathname.replace(`/${locale}`, "")}`} className="mt-3 rounded-lg border px-3 py-2 text-center text-sm font-medium text-slate-700">
+        {locale === "vi" ? "English" : "Tiếng Việt"}
+      </Link>
+    </aside>
+    <nav aria-label={locale === "vi" ? "Điều hướng chính" : "Main navigation"} className="fixed inset-x-0 bottom-0 z-40 flex gap-1 overflow-x-auto border-t border-slate-200 bg-white/95 p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur lg:hidden">
+      {items.map(([key, route, Icon]) => <Link key={key} href={`/${locale}/${route}`} aria-current={active(route) ? "page" : undefined} title={label(key)}
+        className={`flex min-w-[4.5rem] shrink-0 flex-col items-center gap-1 rounded-lg px-2 py-1.5 text-[10px] ${active(route) ? "bg-blue-50 font-semibold text-blue-700" : "text-slate-600"}`}>
+        <Icon size={18} /><span>{label(key)}</span>
+      </Link>)}
+    </nav>
+    <div className="min-h-screen pb-16 lg:pb-0 lg:pl-64">{children}</div>
+  </>;
+}

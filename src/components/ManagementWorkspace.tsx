@@ -1,0 +1,826 @@
+"use client";
+
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { useTranslations } from "next-intl";
+import Link from "next/link";
+import Image from "next/image";
+import { ApiError, apiRequest, apiUrl } from "@/lib/api";
+
+type ModuleKey = "sources" | "content" | "media" | "editor" | "approvals";
+type Source = {
+  id: string;
+  name: string;
+  source_url: string;
+  external_id: string | null;
+  source_type: string;
+  access_method: string;
+  status: string;
+  enabled: boolean;
+  collection_frequency_minutes: number;
+  keywords: string[];
+  last_successful_collection: string | null;
+  error_message: string | null;
+};
+type Media = {
+  id: string;
+  file_name: string;
+  mime_type: string;
+  size_bytes: number;
+  width: number;
+  height: number;
+  usage_permissions: string;
+  permission_status: string;
+  post_id: string | null;
+  thumbnail_url: string;
+  file_url: string;
+};
+type Post = {
+  id: string;
+  source_id: string;
+  source_name: string;
+  external_post_id: string;
+  original_content: string;
+  edited_content: string | null;
+  source_url: string;
+  original_publication_date: string;
+  collected_at: string;
+  status: string;
+  media_asset_ids: string[];
+  hashtags: string[];
+  edit_version: number;
+  media: Media[];
+};
+type Page<T> = { items: T[]; total: number; page: number; page_size: number; pages: number; storage_usage_bytes?: number };
+
+export function AuthPanel({ locale, onAuthenticated }: { locale: string; onAuthenticated: (token: string) => void }) {
+  const t = useTranslations("common");
+  const [registering, setRegistering] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    const form = new FormData(event.currentTarget);
+    const email = String(form.get("email"));
+    const password = String(form.get("password"));
+    try {
+      if (registering) {
+        await fetch(apiUrl("/api/auth/register"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            email,
+            password,
+            full_name: String(form.get("full_name")),
+            language: locale,
+            timezone: "Asia/Ho_Chi_Minh",
+          }),
+        }).then(async (response) => {
+          if (!response.ok) throw new Error("register");
+        });
+      }
+      const response = await fetch(apiUrl("/api/auth/login"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password }),
+      });
+      if (!response.ok) throw new Error("login");
+      const result = (await response.json()) as { access_token: string };
+      localStorage.setItem("content-hunter-token", result.access_token);
+      window.dispatchEvent(new Event("content-hunter-auth"));
+      onAuthenticated(result.access_token);
+    } catch {
+      setError(t("serverError"));
+    }
+  }
+
+  return (
+    <main className="grid min-h-screen place-items-center bg-[#f4f7fb] p-5">
+      <form onSubmit={submit} className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
+        <div><h1 className="text-xl font-bold text-slate-900">Content Hunter</h1><p className="mt-1 text-sm text-slate-500">{registering ? t("register") : t("login")}</p></div>
+        {registering && <label className="block text-sm">{t("fullName")}<input name="full_name" required className="mt-1 w-full rounded-lg border p-2.5" /></label>}
+        <label className="block text-sm">{t("email")}<input name="email" type="email" required autoComplete="email" className="mt-1 w-full rounded-lg border p-2.5" /></label>
+        <label className="block text-sm">{t("password")}<input name="password" type="password" minLength={8} required autoComplete={registering ? "new-password" : "current-password"} className="mt-1 w-full rounded-lg border p-2.5" /></label>
+        {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
+        <button className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">{registering ? t("register") : t("login")}</button>
+        <button type="button" onClick={() => setRegistering(!registering)} className="w-full text-sm text-blue-700">{registering ? t("login") : t("register")}</button>
+      </form>
+    </main>
+  );
+}
+
+function AuthenticatedImage({ token, path, alt }: { token: string; path: string; alt: string }) {
+  const [src, setSrc] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let objectUrl = "";
+    const controller = new AbortController();
+    setSrc("");
+    setFailed(false);
+    fetch(apiUrl(path), { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error("Image request failed");
+        return response.blob();
+      })
+      .then((blob) => {
+        if (!blob.type.startsWith("image/")) throw new Error("Response is not an image");
+        objectUrl = URL.createObjectURL(blob);
+        setSrc(objectUrl);
+      })
+      .catch(() => { if (!controller.signal.aborted) setFailed(true); });
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [path, token]);
+  return <div className="relative h-full w-full">{src ? <Image src={src} alt={alt} fill unoptimized className="object-contain bg-slate-50" /> : failed ? <div role="img" aria-label={`Không tải được ảnh: ${alt}`} className="absolute inset-0 grid place-items-center bg-slate-100 p-3 text-center text-xs text-slate-500">Không tải được ảnh<br />{alt}</div> : <div className="absolute inset-0 animate-pulse bg-slate-100" />}</div>;
+}
+
+function AuthenticatedVideo({ token, path }: { token: string; path: string }) {
+  const [src, setSrc] = useState("");
+  useEffect(() => {
+    let objectUrl = "";
+    const controller = new AbortController();
+    fetch(apiUrl(path), { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
+      .then((response) => { if (!response.ok) throw new Error("Video request failed"); return response.blob(); })
+      .then((blob) => { objectUrl = URL.createObjectURL(blob); setSrc(objectUrl); })
+      .catch(() => setSrc(""));
+    return () => { controller.abort(); if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [path, token]);
+  return src ? <video src={src} controls playsInline className="h-full w-full bg-black object-contain" /> : <div className="grid h-full w-full place-items-center bg-slate-100 text-xs text-slate-500">Video</div>;
+}
+
+export default function ManagementWorkspace({ locale, moduleKey, initialPostId }: { locale: string; moduleKey: ModuleKey; initialPostId?: string | null }) {
+  const t = useTranslations();
+  const [token, setToken] = useState<string | null>(null);
+  const [ready, setReady] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [sources, setSources] = useState<Source[]>([]);
+  const [posts, setPosts] = useState<Post[]>([]);
+  const [media, setMedia] = useState<Media[]>([]);
+  const [mediaSearch, setMediaSearch] = useState("");
+  const [mediaFilter, setMediaFilter] = useState("all");
+  const [mediaSelection, setMediaSelection] = useState<string[]>([]);
+  const [previewMedia, setPreviewMedia] = useState<Media | null>(null);
+  const [uploadProgress, setUploadProgress] = useState("");
+  const [storageUsage, setStorageUsage] = useState(0);
+  const [page, setPage] = useState(1);
+  const [pages, setPages] = useState(1);
+  const [total, setTotal] = useState(0);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [view, setView] = useState<"grid" | "list">("grid");
+  const [selectedPost, setSelectedPost] = useState<Post | null>(null);
+  const [selectedMedia, setSelectedMedia] = useState<string[]>([]);
+  const [, setEditorRevision] = useState(0);
+  const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
+  const [approvalHistory, setApprovalHistory] = useState<Record<string, Array<{ decision: string; note: string | null; user_name: string; created_at: string }>>>({});
+  const editVersion = useRef(0);
+  const saving = useRef(false);
+  const savePromise = useRef<Promise<void> | null>(null);
+  const dirty = useRef(false);
+  const conflicted = useRef(false);
+  const selectedMediaRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    setToken(localStorage.getItem("content-hunter-token"));
+    setReady(true);
+  }, []);
+
+  const request = useCallback(async <T,>(path: string, init?: RequestInit) => {
+    if (!token) throw new ApiError(401, "unauthorized", "Authentication required");
+    try {
+      return await apiRequest<T>(path, token, init);
+    } catch (reason) {
+      if (reason instanceof ApiError && reason.status === 401) {
+        localStorage.removeItem("content-hunter-token");
+        setToken(null);
+      }
+      throw reason;
+    }
+  }, [token]);
+
+  const loadSources = useCallback(async () => {
+    const data = await request<Source[]>("/api/sources");
+    setSources(data);
+  }, [request]);
+  const loadPosts = useCallback(async (targetPage = page) => {
+    const search = (document.querySelector<HTMLInputElement>("[name='content-search']")?.value ?? "").trim();
+    const sourceId = document.querySelector<HTMLSelectElement>("[name='content-source']")?.value ?? "";
+    const status = document.querySelector<HTMLSelectElement>("[name='content-status']")?.value ?? "";
+    const sort = document.querySelector<HTMLSelectElement>("[name='content-sort']")?.value ?? "desc";
+    const params = new URLSearchParams({ page: String(targetPage), page_size: "20", sort });
+    const keyword = document.querySelector<HTMLInputElement>("[name='content-keyword']")?.value ?? "";
+    const dateFrom = document.querySelector<HTMLInputElement>("[name='content-from']")?.value ?? "";
+    const dateTo = document.querySelector<HTMLInputElement>("[name='content-to']")?.value ?? "";
+    if (search) params.set("search", search);
+    if (sourceId) params.set("source_id", sourceId);
+    if (status) params.set("status", status);
+    if (keyword) params.set("keyword", keyword);
+    if (dateFrom) params.set("date_from", new Date(dateFrom).toISOString());
+    if (dateTo) params.set("date_to", new Date(`${dateTo}T23:59:59`).toISOString());
+    const result = await request<Page<Post>>(`/api/posts?${params}`);
+    setPosts(result.items);
+    setPage(result.page);
+    setPages(Math.max(result.pages, 1));
+    setTotal(result.total);
+  }, [page, request]);
+  const loadMedia = useCallback(async () => {
+    const result = await request<Page<Media>>("/api/media?page=1&page_size=100");
+    setMedia(result.items);
+    setStorageUsage(result.storage_usage_bytes ?? 0);
+  }, [request]);
+
+  const refresh = useCallback(async () => {
+    setError("");
+    setBusy(true);
+    try {
+      if (moduleKey === "sources") await loadSources();
+      if (moduleKey === "content") {
+        await Promise.all([loadSources(), loadPosts()]);
+      }
+      if (moduleKey === "media") await loadMedia();
+      if (moduleKey === "editor") {
+        const [result, assets] = await Promise.all([
+          request<Page<Post>>("/api/posts?page=1&page_size=100"),
+          request<Page<Media>>("/api/media?page=1&page_size=100"),
+        ]);
+        setPosts(result.items);
+        setMedia(assets.items);
+        setSelectedPost(null);
+      }
+      if (moduleKey === "approvals") {
+        const result = await request<Post[]>("/api/approvals");
+        setPosts(result);
+      }
+    } catch {
+      setError(t("common.serverError"));
+    } finally {
+      setBusy(false);
+    }
+  }, [loadMedia, loadPosts, loadSources, moduleKey, request, t]);
+
+  useEffect(() => {
+    if (token) void refresh();
+  }, [refresh, token]);
+
+  const visibleMedia = media.filter((asset) =>
+    asset.file_name.toLowerCase().includes(mediaSearch.trim().toLowerCase()) &&
+    (mediaFilter === "all" || (mediaFilter === "video") === asset.mime_type.startsWith("video/")),
+  );
+
+  useEffect(() => {
+    if (moduleKey !== "editor" || !posts.length) return;
+    const post = posts.find((item) => item.id === initialPostId);
+    if (post) selectPost(post);
+  }, [initialPostId, moduleKey, posts]);
+
+  function selectPost(post: Post) {
+    setSelectedPost(post);
+    setSelectedMedia(post.media_asset_ids ?? []);
+    selectedMediaRef.current = post.media_asset_ids ?? [];
+    editVersion.current = post.edit_version;
+    dirty.current = false;
+    conflicted.current = false;
+  }
+
+  function changeSelectedMedia(ids: string[]) {
+    selectedMediaRef.current = ids;
+    setSelectedMedia(ids);
+  }
+
+  async function action(path: string, method = "POST", body?: unknown, successMessage?: string) {
+    setError("");
+    setNotice("");
+    setBusy(true);
+    try {
+      await request(path, { method, body: body === undefined ? undefined : JSON.stringify(body) });
+      if (successMessage) setNotice(successMessage);
+      await refresh();
+      return true;
+    } catch (reason) {
+      setError(reason instanceof ApiError && reason.code === "duplicate_media" ? t("workspace.media.duplicate") : t("common.serverError"));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function submitSource(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const sourceId = String(data.get("source_id") ?? "");
+    const body = {
+      name: String(data.get("name")),
+      source_url: String(data.get("source_url")),
+      external_id: String(data.get("external_id")) || null,
+      source_type: String(data.get("source_type")),
+      access_method: String(data.get("access_method")),
+      collection_frequency_minutes: Number(data.get("frequency")),
+      keywords: String(data.get("keywords")).split(",").map((item) => item.trim()).filter(Boolean),
+    };
+    const ok = await action(sourceId ? `/api/sources/${sourceId}` : "/api/sources", sourceId ? "PATCH" : "POST", body, t("common.success"));
+    if (ok) form.reset();
+  }
+
+  async function importPost(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const file = data.get("import_media");
+    const mediaIds: string[] = [];
+    try {
+      setBusy(true);
+      if (file instanceof File && file.size > 0) {
+        if (data.get("confirm_import_rights") !== "on") {
+          setError(t("workspace.media.rightsRequired"));
+          return;
+        }
+        const upload = new FormData();
+        upload.set("file", file);
+        upload.set("usage_permissions", String(data.get("import_permission_note") || "User confirms they have rights to use this media."));
+        upload.set("confirm_rights", "true");
+        const asset = await request<Media>("/api/media/upload", { method: "POST", body: upload });
+        mediaIds.push(asset.id);
+      }
+      const externalId = String(data.get("external_post_id") || `manual-${crypto.randomUUID()}`);
+      await request("/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_id: data.get("source_id"),
+          external_post_id: externalId,
+          original_content: data.get("original_content"),
+          source_url: String(data.get("source_url") || "").trim() || null,
+          original_publication_date: new Date(String(data.get("publication_date") || new Date().toISOString())).toISOString(),
+          media_asset_ids: mediaIds,
+        }),
+      });
+      setNotice(t("common.success"));
+      setError("");
+      form.reset();
+      await Promise.all([loadPosts(1), loadMedia()]);
+    } catch (reason) {
+      setError(reason instanceof ApiError && reason.status === 415 ? t("workspace.media.invalidMedia") :
+        reason instanceof ApiError && reason.code === "duplicate_media" ? t("workspace.media.duplicate") : t("common.serverError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function uploadImage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const files = data.getAll("files").filter((item): item is File => item instanceof File && item.size > 0);
+    if (!files.length) {
+      setError(locale === "vi" ? "Vui lòng chọn ít nhất một tệp ảnh hoặc video." : "Choose at least one image or video.");
+      return;
+    }
+    const permissionNote = String(data.get("usage_permissions") || "").trim();
+    try {
+      setBusy(true);
+      setError("");
+      setNotice("");
+      let uploaded = 0;
+      const failed: string[] = [];
+      // Upload sequentially to avoid overloading a local server with large files.
+      for (const [index, file] of files.entries()) {
+        setUploadProgress(`${index + 1}/${files.length}: ${file.name}`);
+        const upload = new FormData();
+        upload.set("file", file);
+        upload.set("usage_permissions", permissionNote);
+        upload.set("confirm_rights", "true");
+        try {
+          await request<Media>("/api/media/upload", { method: "POST", body: upload });
+          uploaded += 1;
+        } catch (reason) {
+          if (reason instanceof ApiError && reason.code === "duplicate_media") failed.push(`${file.name}: ${t("workspace.media.duplicate")}`);
+          else if (reason instanceof ApiError && reason.status === 415) failed.push(`${file.name}: ${t("workspace.media.invalidMedia")}`);
+          else failed.push(`${file.name}: ${locale === "vi" ? "Tải lên thất bại" : "Upload failed"}`);
+        }
+      }
+      if (uploaded) {
+        setNotice(locale === "vi" ? `Đã tải lên ${uploaded}/${files.length} tệp.` : `Uploaded ${uploaded}/${files.length} files.`);
+        form.reset();
+        await loadMedia();
+      }
+      if (failed.length) setError(failed.join("\n"));
+    } catch {
+      setError(t("common.serverError"));
+    } finally {
+      setBusy(false);
+      setUploadProgress("");
+    }
+  }
+
+  async function saveEditor(showNotice = true) {
+    const post = selectedPost;
+    if (!post || conflicted.current) return;
+    if (saving.current) {
+      await savePromise.current;
+      if (dirty.current && !conflicted.current) await saveEditor(showNotice);
+      return;
+    }
+    if (!dirty.current) return;
+    const textarea = document.querySelector<HTMLTextAreaElement>("[name='edited_content']");
+    const hashtags = document.querySelector<HTMLInputElement>("[name='hashtags']");
+    if (!textarea || !hashtags) return;
+    saving.current = true;
+    const operation = async () => {
+      while (dirty.current && !conflicted.current) {
+        const contentSnapshot = textarea.value;
+        const hashtagSnapshot = hashtags.value.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean);
+        const mediaSnapshot = [...selectedMediaRef.current];
+        dirty.current = false;
+        try {
+          const updated = await request<Post>(`/api/posts/${post.id}`, {
+            method: "PATCH",
+            body: JSON.stringify({
+              edited_content: contentSnapshot,
+              hashtags: hashtagSnapshot,
+              media_asset_ids: mediaSnapshot,
+              expected_version: editVersion.current,
+            }),
+          });
+          editVersion.current = updated.edit_version;
+          setSelectedPost(updated);
+          if (textarea.value !== contentSnapshot ||
+              hashtags.value.split(",").map((tag) => tag.trim().replace(/^#/, "")).filter(Boolean).join(",") !== hashtagSnapshot.join(",") ||
+              JSON.stringify(selectedMediaRef.current) !== JSON.stringify(mediaSnapshot)) {
+            dirty.current = true;
+          }
+        } catch (reason) {
+          dirty.current = false;
+          if (reason instanceof ApiError && reason.status === 409) {
+            conflicted.current = true;
+            setError(t("workspace.editor.conflict"));
+          } else {
+            setError(t("common.serverError"));
+          }
+        }
+      }
+      if (showNotice && !dirty.current && !conflicted.current) setNotice(t("workspace.editor.saved"));
+    };
+    const pending = operation();
+    savePromise.current = pending;
+    try {
+      await pending;
+    } finally {
+      saving.current = false;
+      savePromise.current = null;
+    }
+  }
+
+  useEffect(() => {
+    if (moduleKey !== "editor" || !selectedPost || !dirty.current) return;
+    const timeout = window.setTimeout(() => void saveEditor(false), 900);
+    return () => window.clearTimeout(timeout);
+  });
+
+  async function approval(post: Post, actionName: string) {
+    if (!window.confirm(t("common.confirm"))) return;
+    const endpoint = actionName === "approve" ? "approve" : actionName === "reject" ? "reject" : "return-for-editing";
+    await action(`/api/approvals/${post.id}/${endpoint}`, "POST", { note: approvalNotes[post.id] ?? "" }, t(`workspace.approvals.${actionName === "approve" ? "approved" : "rejected"}`));
+  }
+
+  function title() {
+    return t(`workspace.${moduleKey}.title`);
+  }
+
+  if (!ready) return <main className="p-8 text-sm text-slate-500">{t("common.loading")}</main>;
+  if (!token) return <AuthPanel locale={locale} onAuthenticated={setToken} />;
+
+  return (
+    <main className="min-h-screen bg-[#f4f7fb]">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-4">
+        <div><div className="mb-2 flex flex-wrap gap-2"><Link href={`/${locale}/dashboard`} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">← {locale === "vi" ? "Quay lại" : "Back"}</Link><Link href={`/${locale}/dashboard`} className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100">⌂ {locale === "vi" ? "Trang chủ" : "Home"}</Link></div><h1 className="text-xl font-bold text-slate-900">{title()}</h1></div>
+        <div className="flex items-center gap-2">
+          <Link href={`/${locale === "vi" ? "en" : "vi"}/${moduleKey}`} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{locale.toUpperCase()}</Link>
+          <button onClick={() => { localStorage.removeItem("content-hunter-token"); setToken(null); }} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{t("common.logout")}</button>
+        </div>
+      </header>
+      <div className="mx-auto max-w-7xl space-y-5 p-4 md:p-7">
+        {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{notice}</p>}
+        {busy && <p aria-live="polite" className="text-xs text-slate-500">{t("common.loading")}</p>}
+
+        {moduleKey === "sources" && (
+          <SourcesPanel
+            sources={sources}
+            locale={locale}
+            onSubmit={submitSource}
+            onAction={action}
+            t={t}
+          />
+        )}
+
+        {moduleKey === "content" && (
+          <>
+            <section className="rounded-xl border border-slate-200 bg-white p-4">
+              <form onSubmit={(event) => { event.preventDefault(); void loadPosts(1); }} className="grid gap-3 md:grid-cols-3 lg:grid-cols-6">
+                <input name="content-search" placeholder={t("workspace.content.search")} className="rounded-lg border p-2 text-sm" />
+                <select name="content-source" className="rounded-lg border p-2 text-sm"><option value="">{t("workspace.content.allSources")}</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}</select>
+                <select name="content-status" className="rounded-lg border p-2 text-sm"><option value="">{t("workspace.content.allStatuses")}</option>{["COLLECTED", "PENDING_REVIEW", "EDITING", "APPROVED", "REJECTED", "ARCHIVED"].map((item) => <option key={item} value={item}>{t(`workspace.content.${statusKey(item)}`)}</option>)}</select>
+                <input name="content-keyword" placeholder={t("workspace.content.keyword")} className="rounded-lg border p-2 text-sm" />
+                <input name="content-from" type="date" aria-label={t("workspace.content.from")} className="rounded-lg border p-2 text-sm" />
+                <input name="content-to" type="date" aria-label={t("workspace.content.to")} className="rounded-lg border p-2 text-sm" />
+                <select name="content-sort" aria-label={t("workspace.content.sort")} className="rounded-lg border p-2 text-sm">
+                  <option value="desc">{t("workspace.content.newest")}</option><option value="asc">{t("workspace.content.oldest")}</option>
+                </select>
+                <button className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white md:col-span-3 lg:col-span-6">{t("common.search")} · {total}</button>
+              </form>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <button onClick={() => setView("grid")} className={`rounded border px-3 py-1.5 text-xs ${view === "grid" ? "bg-blue-50 text-blue-700" : ""}`}>{t("workspace.content.grid")}</button>
+                <button onClick={() => setView("list")} className={`rounded border px-3 py-1.5 text-xs ${view === "list" ? "bg-blue-50 text-blue-700" : ""}`}>{t("workspace.content.list")}</button>
+                <button onClick={() => void action("/api/posts/bulk", "POST", { post_ids: selected, action: "archive" }, t("common.success"))} disabled={!selected.length} className="rounded border px-3 py-1.5 text-xs disabled:opacity-40">{t("workspace.content.archive")} ({selected.length})</button>
+                <button onClick={() => void action("/api/posts/bulk", "POST", { post_ids: selected, action: "submit_review" }, t("common.success"))} disabled={!selected.length} className="rounded border px-3 py-1.5 text-xs disabled:opacity-40">{t("workspace.content.submitReview")}</button>
+                <button onClick={() => window.confirm(t("common.confirm")) && void action("/api/posts/bulk", "POST", { post_ids: selected, action: "delete" }, t("common.success"))} disabled={!selected.length} className="rounded border px-3 py-1.5 text-xs disabled:opacity-40">{t("workspace.content.delete")}</button>
+              </div>
+            </section>
+            <details className="rounded-xl border border-slate-200 bg-white p-4">
+              <summary className="cursor-pointer font-semibold">{t("workspace.content.newPost")}</summary>
+              <form onSubmit={importPost} className="mt-4 grid gap-3 md:grid-cols-2">
+                <select name="source_id" required className="rounded-lg border p-2.5"><option value="">{t("workspace.content.source")}</option>{sources.map((source) => <option key={source.id} value={source.id}>{source.name}</option>)}</select>
+                <input name="external_post_id" placeholder={t("workspace.content.externalIdOptional")} className="rounded-lg border p-2.5" />
+                <input name="source_url" type="url" placeholder={t("workspace.content.sourceUrlOptional")} className="rounded-lg border p-2.5" />
+                <input name="publication_date" type="datetime-local" aria-label={t("workspace.content.publicationDate")} className="rounded-lg border p-2.5" />
+                <textarea name="original_content" required placeholder={t("workspace.content.originalText")} className="min-h-28 rounded-lg border p-2.5 md:col-span-2" />
+                <div className="grid gap-2 rounded-lg border border-dashed p-3 md:col-span-2">
+                  <p className="text-sm font-medium">{t("workspace.content.optionalMedia")}</p>
+                  <input name="import_media" type="file" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" className="rounded-lg border p-2.5 text-sm" />
+                  <input name="import_permission_note" placeholder={t("workspace.media.permissionNote")} className="rounded-lg border p-2.5 text-sm" />
+                  <label className="flex items-center gap-2 text-sm"><input name="confirm_import_rights" type="checkbox" />{t("workspace.media.rights")}</label>
+                </div>
+                <button disabled={busy} className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 md:col-span-2">{t("workspace.content.createPost")}</button>
+              </form>
+            </details>
+            {posts.length ? <div className={view === "grid" ? "grid gap-4 md:grid-cols-2 xl:grid-cols-3" : "space-y-3"}>
+              {posts.map((post) => <PostCard key={post.id} post={post} selected={selected.includes(post.id)} onSelect={() => setSelected((items) => items.includes(post.id) ? items.filter((id) => id !== post.id) : [...items, post.id])} locale={locale} t={t} />)}
+            </div> : <EmptyState text={t("workspace.content.noContent")} />}
+            <Pagination page={page} pages={pages} onPage={(value) => void loadPosts(value)} t={t} />
+          </>
+        )}
+
+        {moduleKey === "media" && (
+          <>
+            <section className="rounded-xl border border-slate-200 bg-white p-4">
+              <p className="mb-3 text-sm text-slate-600">{t("workspace.media.storage")}: {(storageUsage / 1024 / 1024).toFixed(2)} MB</p>
+              <form onSubmit={uploadImage} onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
+                event.preventDefault();
+                const input = event.currentTarget.querySelector<HTMLInputElement>('input[name="files"]');
+                if (input && event.dataTransfer.files.length) {
+                  input.files = event.dataTransfer.files;
+                  input.dispatchEvent(new Event("change", { bubbles: true }));
+                }
+              }} className="grid gap-3 md:grid-cols-2">
+                <input name="files" type="file" multiple accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,video/webm" required className="rounded-lg border p-2.5" />
+                <input name="usage_permissions" required placeholder={t("workspace.media.permissionNote")} className="rounded-lg border p-2.5" />
+                <label className="flex items-center gap-2 text-sm md:col-span-2"><input name="confirm_rights" type="checkbox" required />{t("workspace.media.rights")}</label>
+                {uploadProgress && <p role="status" className="text-sm text-blue-700 md:col-span-2">{uploadProgress}</p>}
+                <button disabled={busy} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 md:col-span-2">{busy ? t("common.loading") : t("workspace.media.upload")}</button>
+              </form>
+            </section>
+            <section className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-3">
+              <input value={mediaSearch} onChange={(event) => setMediaSearch(event.target.value)} placeholder={locale === "vi" ? "Tìm tệp" : "Search files"} className="min-w-48 flex-1 rounded-lg border p-2 text-sm" />
+              <select value={mediaFilter} onChange={(event) => setMediaFilter(event.target.value)} className="rounded-lg border p-2 text-sm"><option value="all">{locale === "vi" ? "Tất cả tệp" : "All files"}</option><option value="image">{locale === "vi" ? "Hình ảnh" : "Images"}</option><option value="video">{locale === "vi" ? "Video" : "Videos"}</option></select>
+              <button disabled={!mediaSelection.length || busy} onClick={async () => {
+                const removable = media.filter((asset) => mediaSelection.includes(asset.id) && !asset.post_id);
+                if (!removable.length || !window.confirm(t("common.confirm"))) return;
+                setBusy(true);
+                try {
+                  for (const asset of removable) await request(`/api/media/${asset.id}`, { method: "DELETE" });
+                  setMediaSelection([]);
+                  setNotice(locale === "vi" ? `Đã xóa ${removable.length} tệp.` : `Deleted ${removable.length} files.`);
+                  await loadMedia();
+                } catch { setError(t("common.serverError")); await loadMedia(); }
+                finally { setBusy(false); }
+              }} className="rounded border px-3 py-2 text-xs text-red-700 disabled:opacity-40">{locale === "vi" ? "Xóa mục đã chọn" : "Delete selected"} ({mediaSelection.length})</button>
+            </section>
+            {visibleMedia.length ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+              {visibleMedia.map((asset) => <article key={asset.id} className="overflow-hidden rounded-xl border border-slate-200 bg-white">
+                <div className="relative aspect-square"><label className="absolute left-2 top-2 z-10 rounded bg-white/90 p-1"><input type="checkbox" checked={mediaSelection.includes(asset.id)} onChange={() => setMediaSelection((current) => current.includes(asset.id) ? current.filter((id) => id !== asset.id) : [...current, asset.id])} aria-label={`${locale === "vi" ? "Chọn" : "Select"} ${asset.file_name}`} /></label>{asset.mime_type.startsWith("video/") ? <AuthenticatedVideo token={token} path={asset.file_url} /> : <button onClick={() => setPreviewMedia(asset)} className="absolute inset-0 h-full w-full"><AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} /></button>}{asset.mime_type.startsWith("video/") && <button onClick={() => setPreviewMedia(asset)} className="absolute bottom-2 right-2 rounded bg-white/90 px-2 py-1 text-xs">{locale === "vi" ? "Phóng to" : "Preview"}</button>}</div>
+                <div className="space-y-1 p-3"><p className="truncate text-sm font-medium">{asset.file_name}</p><p className="text-xs text-slate-500">{asset.width} × {asset.height} · {(asset.size_bytes / 1024).toFixed(0)} KB</p><p className="text-xs text-slate-500">{asset.usage_permissions}</p>
+                  <button disabled={Boolean(asset.post_id)} onClick={() => window.confirm(t("common.confirm")) && void action(`/api/media/${asset.id}`, "DELETE")} className="mt-2 rounded border px-2 py-1 text-xs disabled:opacity-40">{t("workspace.media.delete")}</button>
+                </div>
+              </article>)}
+            </div> : <EmptyState text={media.length ? (locale === "vi" ? "Không có tệp phù hợp với bộ lọc." : "No files match these filters.") : t("workspace.media.noMedia")} />}
+            {previewMedia && <div role="dialog" aria-modal="true" aria-label={previewMedia.file_name} onClick={() => setPreviewMedia(null)} className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-5"><button className="absolute right-5 top-5 rounded bg-white px-3 py-2 text-sm">{locale === "vi" ? "Đóng" : "Close"}</button><div onClick={(event) => event.stopPropagation()} className="h-[75vh] w-[85vw] max-w-5xl rounded bg-black">{previewMedia.mime_type.startsWith("video/") ? <AuthenticatedVideo token={token} path={previewMedia.file_url} /> : <AuthenticatedImage token={token} path={previewMedia.file_url} alt={previewMedia.file_name} />}</div></div>}
+          </>
+        )}
+
+        {moduleKey === "editor" && (
+          <EditorPanel
+            posts={posts}
+            media={media}
+            token={token}
+            selectedPost={selectedPost}
+            selectedMedia={selectedMedia}
+            onSelect={async (post) => {
+              await saveEditor(false);
+              if (!conflicted.current) selectPost(post);
+            }}
+            onSelectedMedia={changeSelectedMedia}
+            onDirty={() => { dirty.current = true; setEditorRevision((value) => value + 1); }}
+            onSave={() => saveEditor(true)}
+            onSubmitReview={async () => {
+              if (!selectedPost) return;
+              await saveEditor(false);
+              if (conflicted.current) return;
+              await action(`/api/posts/${selectedPost.id}/submit-review`, "POST", undefined, t("common.success"));
+            }}
+          />
+        )}
+
+        {moduleKey === "approvals" && (
+          posts.length ? <div className="space-y-4">{posts.map((post) => <article key={post.id} className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><strong>{post.source_name}</strong><span className="text-xs text-slate-500">{new Date(post.collected_at).toLocaleString(locale)}</span></div>
+            <p className="whitespace-pre-wrap text-sm text-slate-700">{post.edited_content ?? post.original_content}</p>
+            <p className="mt-3 text-xs text-slate-500">{t("workspace.editor.original")}: {post.original_content}</p>
+            <textarea value={approvalNotes[post.id] ?? ""} onChange={(event) => setApprovalNotes((items) => ({ ...items, [post.id]: event.target.value }))} placeholder={t("workspace.approvals.note")} className="mt-4 w-full rounded-lg border p-2.5 text-sm" />
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button onClick={() => void approval(post, "approve")} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white">{t("workspace.approvals.approve")}</button>
+              <button onClick={() => void approval(post, "reject")} className="rounded-lg bg-red-600 px-3 py-2 text-sm text-white">{t("workspace.approvals.reject")}</button>
+              <button onClick={() => void approval(post, "return")} className="rounded-lg border px-3 py-2 text-sm">{t("workspace.approvals.return")}</button>
+              <button onClick={async () => {
+                try {
+                  const history = await request<Array<{ decision: string; note: string | null; user_name: string; created_at: string }>>(`/api/approvals/${post.id}/history`);
+                  setApprovalHistory((items) => ({ ...items, [post.id]: history }));
+                } catch { setError(t("common.serverError")); }
+              }} className="rounded-lg border px-3 py-2 text-sm">{t("workspace.approvals.history")}</button>
+            </div>
+            {(approvalHistory[post.id] ?? []).map((entry, index) => <p key={`${entry.created_at}-${index}`} className="mt-2 text-xs text-slate-500">{entry.user_name} · {entry.decision} · {new Date(entry.created_at).toLocaleString(locale)} {entry.note}</p>)}
+          </article>)}</div> : <EmptyState text={t("workspace.approvals.noApprovals")} />
+        )}
+      </div>
+    </main>
+  );
+}
+
+function statusKey(status: string) {
+  return ({
+    COLLECTED: "collected",
+    PENDING_REVIEW: "pendingReview",
+    EDITING: "editing",
+    APPROVED: "approved",
+    REJECTED: "rejected",
+    ARCHIVED: "archived",
+  } as Record<string, string>)[status] ?? status;
+}
+
+function EmptyState({ text }: { text: string }) {
+  return <div className="rounded-xl border border-dashed border-slate-300 bg-white py-14 text-center text-sm text-slate-500">{text}</div>;
+}
+
+function Pagination({ page, pages, onPage, t }: { page: number; pages: number; onPage: (page: number) => void; t: ReturnType<typeof useTranslations> }) {
+  return <div className="flex items-center justify-center gap-3 py-2 text-sm">
+    <button disabled={page <= 1} onClick={() => onPage(page - 1)} className="rounded border bg-white px-3 py-2 disabled:opacity-40">{t("common.previous")}</button>
+    <span>{t("common.page")} {page} {t("common.of")} {pages}</span>
+    <button disabled={page >= pages} onClick={() => onPage(page + 1)} className="rounded border bg-white px-3 py-2 disabled:opacity-40">{t("common.next")}</button>
+  </div>;
+}
+
+function PostCard({ post, selected, onSelect, locale, t }: { post: Post; selected: boolean; onSelect: () => void; locale: string; t: ReturnType<typeof useTranslations> }) {
+  return <article className="rounded-xl border border-slate-200 bg-white p-4">
+    <div className="mb-3 flex items-start justify-between gap-2">
+      <label className="flex items-center gap-2 text-xs text-slate-600"><input type="checkbox" checked={selected} onChange={onSelect} />{t("workspace.content.select")}</label>
+      <span className="rounded-full bg-blue-50 px-2.5 py-1 text-xs text-blue-700">{t(`workspace.content.${statusKey(post.status)}`)}</span>
+    </div>
+    <p className="mb-1 text-sm font-semibold text-slate-800">{post.source_name}</p>
+    <p className="line-clamp-5 whitespace-pre-wrap text-sm text-slate-600">{post.edited_content ?? post.original_content}</p>
+    <p className="mt-3 text-xs text-slate-400">{new Date(post.collected_at).toLocaleString(locale)}</p>
+    <div className="mt-3 flex flex-wrap gap-2">
+      <Link href={`/${locale}/editor?id=${post.id}`} className="rounded border px-3 py-1.5 text-xs text-blue-700">{t("workspace.content.edit")}</Link>
+      <a href={post.source_url} target="_blank" rel="noreferrer" className="rounded border px-3 py-1.5 text-xs">{t("workspace.editor.sourceLink")}</a>
+    </div>
+  </article>;
+}
+
+function SourcesPanel({ sources, locale, onSubmit, onAction, t }: {
+  sources: Source[];
+  locale: string;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onAction: (path: string, method?: string, body?: unknown, message?: string) => Promise<boolean>;
+  t: ReturnType<typeof useTranslations>;
+}) {
+  const [editSource, setEditSource] = useState<Source | null>(null);
+  const w = useTranslations("workspace.sources");
+  const accessKey = (status: string) => ({
+    CONNECTED: "connected",
+    PENDING_AUTHORIZATION: "pendingAuthorization",
+    UNSUPPORTED: "unsupported",
+    DISCONNECTED: "disconnected",
+    ERROR: "error",
+  }[status] ?? "error");
+  return <>
+    <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">{w("facebookNotice")}</p>
+    <form onSubmit={onSubmit} className="grid gap-3 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-2 lg:grid-cols-4">
+      {editSource && <input type="hidden" name="source_id" value={editSource.id} />}
+      <input key={editSource?.id ?? "new-name"} name="name" required defaultValue={editSource?.name ?? ""} placeholder={w("name")} className="rounded-lg border p-2.5 text-sm" />
+      <input key={editSource?.id ?? "new-url"} name="source_url" type="url" required defaultValue={editSource?.source_url ?? ""} placeholder={w("url")} className="rounded-lg border p-2.5 text-sm" />
+      <input key={editSource?.id ?? "new-external-id"} name="external_id" defaultValue={editSource?.external_id ?? ""} placeholder={w("externalId")} className="rounded-lg border p-2.5 text-sm" />
+      <select key={editSource?.id ?? "new-type"} name="source_type" defaultValue={editSource?.source_type ?? "facebook_page"} className="rounded-lg border p-2.5 text-sm">
+        <option value="facebook_page">{w("page")}</option><option value="facebook_group">{w("group")}</option><option value="external">{w("external")}</option>
+      </select>
+      <select key={editSource?.id ?? "new-method"} name="access_method" defaultValue={editSource?.access_method ?? "meta_graph_api"} className="rounded-lg border p-2.5 text-sm">
+        <option value="manual_import">{w("manual")}</option><option value="meta_graph_api">{w("meta")}</option>
+      </select>
+      <input key={editSource?.id ?? "new-frequency"} name="frequency" type="number" min="30" max="1440" defaultValue={editSource?.collection_frequency_minutes ?? 60} aria-label={w("frequency")} className="rounded-lg border p-2.5 text-sm" />
+      <input key={editSource?.id ?? "new-keywords"} name="keywords" defaultValue={editSource?.keywords.join(", ") ?? ""} placeholder={w("keywords")} className="rounded-lg border p-2.5 text-sm" />
+      <div className="flex gap-2">
+        <button className="flex-1 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">{editSource ? w("edit") : w("create")}</button>
+        {editSource && <button type="button" onClick={() => setEditSource(null)} className="rounded-lg border px-3">{t("common.cancel")}</button>}
+      </div>
+    </form>
+    {sources.length ? <div className="space-y-3">{sources.map((source) => <article key={source.id} className="rounded-xl border border-slate-200 bg-white p-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">{source.name}</h2><span className={`rounded-full px-2 py-1 text-xs ${source.status === "CONNECTED" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{w(accessKey(source.status))}</span></div>
+          <a href={source.source_url} target="_blank" rel="noreferrer" className="mt-1 block max-w-xl truncate text-xs text-blue-600">{source.source_url}</a>
+          <p className="mt-2 text-xs text-slate-500">{w(source.source_type === "facebook_page" ? "page" : source.source_type === "facebook_group" ? "group" : "external")} · {source.collection_frequency_minutes} {w("minutes")} · {source.enabled ? w("enabled") : w("disabled")}</p>
+          <p className="mt-1 text-xs text-slate-500">{w("lastCollected")}: {source.last_successful_collection ? new Date(source.last_successful_collection).toLocaleString() : "—"}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => setEditSource(source)} className="rounded border px-3 py-1.5 text-xs">{w("edit")}</button>
+          <button onClick={() => void onAction(`/api/sources/${source.id}`, "PATCH", { enabled: !source.enabled })} className="rounded border px-3 py-1.5 text-xs">{source.enabled ? w("disable") : w("enable")}</button>
+          <button onClick={() => void onAction(`/api/sources/${source.id}/scan`, "POST")} className="rounded border px-3 py-1.5 text-xs">{w("scan")}</button>
+          <button onClick={() => window.confirm(t("common.confirm")) && void onAction(`/api/sources/${source.id}`, "DELETE")} className="rounded border px-3 py-1.5 text-xs text-red-600">{w("delete")}</button>
+          <Link href={`/${locale}/sources/${source.id}`} className="rounded border px-3 py-1.5 text-xs">{w("detail")}</Link>
+        </div>
+      </div>
+    </article>)}</div> : <EmptyState text={w("noSources")} />}
+  </>;
+}
+
+function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelect, onSelectedMedia, onDirty, onSave, onSubmitReview }: {
+  posts: Post[];
+  media: Media[];
+  token: string;
+  selectedPost: Post | null;
+  selectedMedia: string[];
+  onSelect: (post: Post) => void;
+  onSelectedMedia: (ids: string[]) => void;
+  onDirty: () => void;
+  onSave: () => void;
+  onSubmitReview: () => void;
+}) {
+  const w = useTranslations("workspace.editor");
+  const [preview, setPreview] = useState(false);
+  if (!selectedPost) return <section className="rounded-xl border border-slate-200 bg-white p-5">
+    <label className="block text-sm font-medium">{w("choosePost")}<select onChange={(event) => {
+      const post = posts.find((item) => item.id === event.target.value);
+      if (post) onSelect(post);
+    }} className="mt-2 w-full rounded-lg border p-2.5"><option value="">{w("noPost")}</option>    {posts.map((post) => <option key={post.id} value={post.id}>{post.source_name} · {post.original_content.slice(0, 60)}</option>)}</select></label>
+  </section>;
+
+  function move(id: string, direction: -1 | 1) {
+    const index = selectedMedia.indexOf(id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= selectedMedia.length) return;
+    const items = [...selectedMedia];
+    [items[index], items[target]] = [items[target], items[index]];
+    onSelectedMedia(items);
+    onDirty();
+  }
+
+  return <div className="grid items-start gap-5 lg:grid-cols-2">
+    <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+      <div className="flex items-center justify-between"><h2 className="font-semibold">{w("original")}</h2><select value={selectedPost.id} onChange={(event) => {
+        const post = posts.find((item) => item.id === event.target.value);
+        if (post) onSelect(post);
+      }} className="max-w-56 rounded border p-2 text-xs">{posts.map((post) => <option key={post.id} value={post.id}>{post.source_name} · {post.external_post_id}</option>)}</select></div>
+      <p className="whitespace-pre-wrap text-sm text-slate-700">{selectedPost.original_content}</p>
+      <div className="text-xs text-slate-500">{w("source")}: {selectedPost.source_name} · {selectedPost.external_post_id}<br /><a className="text-blue-600" href={selectedPost.source_url} target="_blank" rel="noreferrer">{w("sourceLink")}</a></div>
+      {selectedPost.media.length > 0 && <div className="grid grid-cols-2 gap-2">{selectedPost.media.map((asset) => <div key={asset.id} className="aspect-square overflow-hidden rounded-lg">{asset.mime_type.startsWith("video/") ? <AuthenticatedVideo token={token} path={asset.file_url} /> : <AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} />}</div>)}</div>}
+    </section>
+    <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+      <h2 className="font-semibold">{w("edited")}</h2>
+      <textarea key={selectedPost.id} name="edited_content" defaultValue={selectedPost.edited_content ?? selectedPost.original_content} onChange={onDirty} className="min-h-56 w-full rounded-lg border p-3 text-sm leading-6" />
+      <input key={`${selectedPost.id}-hashtags`} name="hashtags" defaultValue={selectedPost.hashtags.join(", ")} onChange={onDirty} placeholder={w("hashtags")} className="w-full rounded-lg border p-2.5 text-sm" />
+      <div>
+        <p className="mb-2 text-sm font-medium">{w("images")}</p>
+        <div className="grid max-h-60 grid-cols-3 gap-2 overflow-auto sm:grid-cols-4">
+          {media.map((asset) => {
+            const checked = selectedMedia.includes(asset.id);
+            return <label key={asset.id} className={`relative aspect-square cursor-pointer overflow-hidden rounded-lg border-2 ${checked ? "border-blue-600" : "border-transparent"}`}>
+              {asset.mime_type.startsWith("video/") ? <AuthenticatedVideo token={token} path={asset.file_url} /> : <AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} />}
+              <input type="checkbox" checked={checked} onChange={() => {
+                onSelectedMedia(checked ? selectedMedia.filter((id) => id !== asset.id) : [...selectedMedia, asset.id]);
+                onDirty();
+              }} className="absolute left-2 top-2" />
+            </label>;
+          })}
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">{selectedMedia.map((id) => <span key={id} className="flex items-center gap-1 rounded bg-slate-100 px-2 py-1 text-xs">{media.find((asset) => asset.id === id)?.file_name}<button onClick={() => move(id, -1)} aria-label={w("moveEarlier")}>↑</button><button onClick={() => move(id, 1)} aria-label={w("moveLater")}>↓</button></span>)}</div>
+      </div>
+      {preview && <div className="rounded-lg border bg-slate-50 p-3 text-sm"><p className="whitespace-pre-wrap">{(document.querySelector<HTMLTextAreaElement>("[name='edited_content']")?.value ?? selectedPost.original_content)}</p><p className="mt-2 text-blue-700">{document.querySelector<HTMLInputElement>("[name='hashtags']")?.value}</p></div>}
+      <div className="flex flex-wrap gap-2">
+        <button onClick={onSave} className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white">{w("saveDraft")}</button>
+        <button onClick={() => setPreview(!preview)} className="rounded-lg border px-4 py-2.5 text-sm">{w("preview")}</button>
+        <button onClick={onSubmitReview} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">{w("submitReview")}</button>
+      </div>
+    </section>
+  </div>;
+}
