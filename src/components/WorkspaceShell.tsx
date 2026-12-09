@@ -4,12 +4,13 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  Bell, CalendarDays, CheckCircle2, Clock3, Image as ImageIcon,
+  Bell, CalendarDays, CheckCircle2, Clock3, Image as ImageIcon, BriefcaseBusiness, Workflow,
   LayoutDashboard, Library, Link2, PenSquare, Settings, Share2,
 } from "lucide-react";
 
 const items = [
   ["dashboard", "dashboard", LayoutDashboard],
+  ["brand", "brand", BriefcaseBusiness],
   ["sources", "sources", Link2],
   ["content", "content", Library],
   ["media", "media", ImageIcon],
@@ -18,6 +19,7 @@ const items = [
   ["calendar", "calendar", CalendarDays],
   ["publishing", "publishing", CalendarDays],
   ["history", "history", Clock3],
+  ["automation", "automation", Workflow],
   ["notifications", "notifications", Bell],
   ["facebookSettings", "settings/facebook", Link2],
   ["settings", "settings", Settings],
@@ -39,6 +41,7 @@ export default function WorkspaceShell({ locale, children }: { locale: string; c
 
   if (!authenticated) return <>{children}</>;
   const label = (key: string) => ({
+    brand: locale === "vi" ? "Thương hiệu" : "Brand Profile",
     dashboard: locale === "vi" ? "Tổng quan" : "Dashboard",
     sources: locale === "vi" ? "Nguồn nội dung" : "Sources",
     content: locale === "vi" ? "Thư viện nội dung" : "Content library",
@@ -48,6 +51,7 @@ export default function WorkspaceShell({ locale, children }: { locale: string; c
     calendar: locale === "vi" ? "Lịch" : "Calendar",
     publishing: locale === "vi" ? "Lên lịch đăng" : "Scheduling",
     history: locale === "vi" ? "Lịch sử đăng" : "History",
+    automation: locale === "vi" ? "Tự động hóa" : "Automation Center",
     notifications: locale === "vi" ? "Thông báo" : "Notifications",
     facebookSettings: "Facebook",
     settings: locale === "vi" ? "Cài đặt" : "Settings",

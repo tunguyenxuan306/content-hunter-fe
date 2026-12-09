@@ -1,6 +1,7 @@
 {
   "nav": {
     "dashboard": "Tổng quan",
+    "brand": "Thương hiệu",
     "sources": "Nguồn nội dung",
     "content": "Thư viện nội dung",
     "media": "Thư viện ảnh",
@@ -49,6 +50,7 @@
     "email": "Email",
     "password": "Mật khẩu",
     "fullName": "Họ tên",
+    "adminBootstrapCode": "Mã khởi tạo quản trị viên đầu tiên (do người vận hành cung cấp)",
     "logout": "Đăng xuất",
     "confirm": "Bạn có chắc chắn muốn tiếp tục?",
     "search": "Tìm kiếm",
@@ -58,6 +60,7 @@
     "of": "trên"
   },
   "workspace": {
+    "brand": { "title": "Hồ sơ thương hiệu" },
     "sources": {
       "title": "Quản lý nguồn nội dung",
       "add": "Thêm nguồn",
@@ -195,7 +198,17 @@
       "images": "Chọn ảnh",
       "noPost": "Chọn bài viết từ thư viện nội dung.",
       "moveEarlier": "Chuyển ảnh lên trước",
-      "moveLater": "Chuyển ảnh xuống sau"
+      "moveLater": "Chuyển ảnh xuống sau",
+      "rewriteGoal": "Mục tiêu tiếp thị",
+      "rewriteConsent": "Tôi xác nhận bài nguồn và Hồ sơ thương hiệu có thể được gửi đến nhà cung cấp AI đã cấu hình để tạo bản nháp.",
+      "rewrite": "Tạo bản nháp mới",
+      "rewriteLoading": "Đang tạo…",
+      "rewriteUnavailable": "AI chưa được cấu hình hoặc hiện không khả dụng. Bản nháp chưa bị thay đổi.",
+      "imageSuggestion": "Gợi ý hình ảnh",
+      "warnings": "Cảnh báo",
+      "missingInformation": "Thông tin cần bổ sung",
+      "factsToConfirm": "Dữ kiện cần xác nhận",
+      "applyRewrite": "Dùng làm bản nháp để chỉnh sửa"
     },
     "approvals": {
       "title": "Bài viết chờ duyệt",

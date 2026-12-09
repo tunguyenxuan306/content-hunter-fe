@@ -37,7 +37,7 @@ const post = {
 };
 const fetchMock = vi.fn();
 
-function renderWorkspace(moduleKey: "sources" | "content" | "media" | "editor" | "approvals", locale = "en", initialSearch = "") {
+function renderWorkspace(moduleKey: "brand" | "sources" | "content" | "media" | "editor" | "approvals", locale = "en", initialSearch = "") {
   return render(
     <NextIntlClientProvider locale={locale} messages={locale === "vi" ? viMessages : en}>
       <ManagementWorkspace locale={locale} moduleKey={moduleKey} initialPostId={moduleKey === "editor" ? post.id : null} initialSearch={initialSearch} />
@@ -53,6 +53,9 @@ beforeEach(() => {
   localStorage.setItem("content-hunter-token", "test-token");
   fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.endsWith("/api/brands/me") && init?.method === "PUT") return jsonResponse(JSON.parse(String(init.body)));
+    if (url.endsWith("/api/brands/me")) return jsonResponse({ profile: null });
+    if (url.endsWith("/api/posts/post-1/rewrite")) return jsonResponse({ title: "New title", body: "Fresh original copy", cta: "Learn more", hashtags: ["brand"], image_suggestion: "A product photo", topic: "Brand", marketing_goal: "Awareness", source_inspiration: "Topic only", missing_information: [], facts_to_confirm: [], warnings: [] });
     if (url.endsWith("/api/sources") && (!init?.method || init.method === "GET")) return jsonResponse([source]);
     if (url.includes("/api/posts?")) return jsonResponse({ items: [post], total: 1, page: 1, page_size: 20, pages: 1 });
     if (url.startsWith("/api/media?")) return jsonResponse({ items: [], total: 0, page: 1, page_size: 30, pages: 0, storage_usage_bytes: 0 });
@@ -68,6 +71,14 @@ beforeEach(() => {
 afterEach(() => cleanup());
 
 describe("management workspace", () => {
+  it("saves the user Brand Profile through the API", async () => {
+    renderWorkspace("brand");
+    await screen.findByRole("heading", { name: "Brand Profile" });
+    fireEvent.change(screen.getByRole("textbox", { name: "Brand name" }), { target: { value: "Example Co" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save Brand Profile" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/api/brands/me") && init?.method === "PUT" && String(init.body).includes("Example Co"))).toBe(true));
+  });
+
   it("switches the current source screen to English", async () => {
     renderWorkspace("sources", "vi");
     expect(await screen.findByRole("heading", { name: "Quản lý nguồn nội dung" })).toBeInTheDocument();
@@ -121,6 +132,21 @@ describe("management workspace", () => {
       init?.method === "PATCH" &&
       String(init.body).includes('"expected_version":0'),
     )).toBe(true));
+  });
+
+  it("requires explicit external processing consent before requesting and applying an AI draft", async () => {
+    renderWorkspace("editor");
+    fireEvent.change(await screen.findByRole("combobox"), { target: { value: "post-1" } });
+    await waitFor(() => expect(document.querySelector("[name='edited_content']")).toBeInTheDocument());
+    fireEvent.change(screen.getByLabelText("Marketing goal"), { target: { value: "Build awareness" } });
+    const rewriteButton = screen.getByRole("button", { name: "Generate a new draft" });
+    expect(rewriteButton).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: /may be sent to the configured AI provider/i }));
+    fireEvent.click(rewriteButton);
+    expect(await screen.findByText("Fresh original copy")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Use as an editable draft" }));
+    expect(document.querySelector<HTMLTextAreaElement>("[name='edited_content']")?.value).toContain("Fresh original copy");
+    expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/api/posts/post-1/rewrite") && init?.method === "POST" && String(init.body).includes('"confirm_external_processing":true'))).toBe(true);
   });
 
   it("requires confirmation and calls the approval endpoint", async () => {

@@ -7,7 +7,14 @@ import Image from "next/image";
 import { ApiError, apiRequest, apiUpload, apiUrl } from "@/lib/api";
 import MediaImageEditor from "@/components/MediaImageEditor";
 
-type ModuleKey = "sources" | "content" | "media" | "editor" | "approvals";
+type ModuleKey = "brand" | "sources" | "content" | "media" | "editor" | "approvals";
+type BrandProfile = {
+  brand_name: string; business_description: string; industry: string; products_services: string[];
+  target_audience: string; voice_tone: string; content_style: string; preferred_keywords: string[];
+  prohibited_keywords: string[]; key_messages: string[]; default_cta: string; contact_info: Record<string, string>;
+  content_rules: string; verified_facts: string[]; language: "vi" | "en";
+};
+type RewriteDraft = { title: string; body: string; cta: string; hashtags: string[]; image_suggestion: string; topic: string; marketing_goal: string; source_inspiration: string; missing_information: string[]; facts_to_confirm: string[]; warnings: string[] };
 type Source = {
   id: string;
   name: string;
@@ -31,6 +38,9 @@ type Media = {
   height: number;
   usage_permissions: string;
   permission_status: string;
+  rights_basis: string | null;
+  rights_holder: string | null;
+  rights_evidence_url: string | null;
   post_id: string | null;
   thumbnail_url: string;
   file_url: string;
@@ -91,6 +101,7 @@ export function AuthPanel({ locale, onAuthenticated }: { locale: string; onAuthe
             full_name: String(form.get("full_name")),
             language: locale,
             timezone: "Asia/Ho_Chi_Minh",
+            admin_bootstrap_code: String(form.get("admin_bootstrap_code") ?? "") || undefined,
           }),
         }).then(async (response) => {
           if (!response.ok) throw new Error("register");
@@ -116,11 +127,13 @@ export function AuthPanel({ locale, onAuthenticated }: { locale: string; onAuthe
       <form onSubmit={submit} className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
         <div><h1 className="text-xl font-bold text-slate-900">Content Hunter</h1><p className="mt-1 text-sm text-slate-500">{registering ? t("register") : t("login")}</p></div>
         {registering && <label className="block text-sm">{t("fullName")}<input name="full_name" required className="mt-1 w-full rounded-lg border p-2.5" /></label>}
+        {registering && <label className="block text-sm">{t("adminBootstrapCode")}<input name="admin_bootstrap_code" type="password" autoComplete="off" className="mt-1 w-full rounded-lg border p-2.5" /></label>}
         <label className="block text-sm">{t("email")}<input name="email" type="email" required autoComplete="email" className="mt-1 w-full rounded-lg border p-2.5" /></label>
         <label className="block text-sm">{t("password")}<input name="password" type="password" minLength={8} required autoComplete={registering ? "new-password" : "current-password"} className="mt-1 w-full rounded-lg border p-2.5" /></label>
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
         <button className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">{registering ? t("register") : t("login")}</button>
         <button type="button" onClick={() => setRegistering(!registering)} className="w-full text-sm text-blue-700">{registering ? t("login") : t("register")}</button>
+        {!registering && <a className="block w-full text-center text-sm text-slate-600 underline" href={`/${locale}/forgot-password`}>{locale === "vi" ? "Quên mật khẩu?" : "Forgot password?"}</a>}
       </form>
     </main>
   );
@@ -189,6 +202,8 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [sources, setSources] = useState<Source[]>([]);
+  const [brandProfile, setBrandProfile] = useState<BrandProfile | null>(null);
+  const [brandReady, setBrandReady] = useState(false);
   const [posts, setPosts] = useState<Post[]>([]);
   const [analytics, setAnalytics] = useState<PostAnalytics | null>(null);
   const [media, setMedia] = useState<Media[]>([]);
@@ -198,6 +213,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
   const [mediaSelection, setMediaSelection] = useState<string[]>([]);
   const [previewMedia, setPreviewMedia] = useState<Media | null>(null);
   const [editingMedia, setEditingMedia] = useState<Media | null>(null);
+  const [rightsMedia, setRightsMedia] = useState<Media | null>(null);
   const [renamingMedia, setRenamingMedia] = useState<Media | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [uploadProgress, setUploadProgress] = useState("");
@@ -302,6 +318,11 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
     setBusy(true);
     try {
       if (moduleKey === "sources") await loadSources();
+      if (moduleKey === "brand") {
+        const result = await request<{ profile: BrandProfile | null }>("/api/brands/me");
+        setBrandProfile(result.profile);
+        setBrandReady(true);
+      }
       if (moduleKey === "content") {
         await Promise.all([loadSources(), loadPosts(), loadAnalytics()]);
       }
@@ -625,6 +646,23 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
     await action(`/api/approvals/${post.id}/${endpoint}`, "POST", { note: approvalNotes[post.id] ?? "" }, t(`workspace.approvals.${actionName === "approve" ? "approved" : "rejected"}`));
   }
 
+  async function saveBrandProfile(profile: BrandProfile) {
+    setBusy(true);
+    setError("");
+    try {
+      const saved = await request<BrandProfile>("/api/brands/me", {
+        method: "PUT",
+        body: JSON.stringify(profile),
+      });
+      setBrandProfile(saved);
+      setNotice(locale === "vi" ? "Đã lưu hồ sơ thương hiệu." : "Brand Profile saved.");
+    } catch {
+      setError(t("common.serverError"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function title() {
     return t(`workspace.${moduleKey}.title`);
   }
@@ -645,6 +683,8 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
         {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
         {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{notice}</p>}
         {busy && <p aria-live="polite" className="text-xs text-slate-500">{t("common.loading")}</p>}
+
+        {moduleKey === "brand" && <BrandProfilePanel profile={brandProfile} ready={brandReady} busy={busy} locale={locale} onSave={saveBrandProfile} />}
 
         {moduleKey === "sources" && (
           <SourcesPanel
@@ -756,7 +796,9 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
               {visibleMedia.map((asset) => <article key={asset.id} className={`overflow-hidden rounded-xl border border-slate-200 bg-white ${view === "list" ? "flex flex-col sm:flex-row" : ""}`}>
                 <div className={`relative ${view === "grid" ? "aspect-square" : "h-48 sm:h-36 sm:w-56 sm:shrink-0"}`}><label className="absolute left-2 top-2 z-10 rounded bg-white/90 p-1"><input type="checkbox" checked={mediaSelection.includes(asset.id)} onChange={() => setMediaSelection((current) => current.includes(asset.id) ? current.filter((id) => id !== asset.id) : [...current, asset.id])} aria-label={`${locale === "vi" ? "Chọn" : "Select"} ${asset.file_name}`} /></label>{asset.mime_type.startsWith("video/") ? <VideoMediaTile asset={asset} onOpen={() => setPreviewMedia(asset)} locale={locale} /> : <button type="button" onClick={() => setPreviewMedia(asset)} className="absolute inset-0 h-full w-full"><AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} /></button>}</div>
                 <div className={`min-w-0 space-y-2 p-3 ${view === "list" ? "flex-1" : ""}`}><div><p className="truncate text-sm font-medium">{asset.file_name}</p><p className="text-xs text-slate-500">{asset.width && asset.height ? `${asset.width} × ${asset.height} · ` : ""}{(asset.size_bytes / 1024 / 1024).toFixed(2)} MB · {new Date(asset.created_at).toLocaleDateString(locale)}</p></div><p className="line-clamp-2 text-xs text-slate-500">{asset.usage_permissions}</p>
+                  <p className={`text-xs font-medium ${asset.permission_status === "PERMITTED" ? "text-emerald-700" : asset.permission_status === "UNVERIFIED" ? "text-amber-700" : "text-red-700"}`}>{locale === "vi" ? "Quyền ảnh" : "Image rights"}: {asset.permission_status} · {asset.rights_basis ?? (locale === "vi" ? "Chưa ghi nhận căn cứ" : "No basis recorded")}</p>
                   <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={() => setRightsMedia(asset)} className="rounded border px-2 py-1 text-xs">{locale === "vi" ? "Cập nhật quyền" : "Update rights"}</button>
                     {!asset.mime_type.startsWith("video/") && <button type="button" onClick={() => setEditingMedia(asset)} className="rounded border px-2 py-1 text-xs">{locale === "vi" ? "Chỉnh ảnh" : "Edit image"}</button>}
                     <button type="button" onClick={() => { setRenamingMedia(asset); setRenameValue(asset.file_name); setError(""); }} className="rounded border px-2 py-1 text-xs">{locale === "vi" ? "Đổi tên" : "Rename"}</button>
                     <button type="button" disabled={Boolean(asset.post_id)} onClick={() => window.confirm(t("common.confirm")) && void action(`/api/media/${asset.id}`, "DELETE")} className="rounded border px-2 py-1 text-xs disabled:opacity-40">{t("workspace.media.delete")}</button>
@@ -768,6 +810,15 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
             {previewMedia && <div role="dialog" aria-modal="true" aria-label={previewMedia.file_name} onClick={() => setPreviewMedia(null)} className="fixed inset-0 z-50 grid place-items-center bg-black/80 p-5"><button className="absolute right-5 top-5 rounded bg-white px-3 py-2 text-sm">{locale === "vi" ? "Đóng" : "Close"}</button><div onClick={(event) => event.stopPropagation()} className="h-[75vh] w-[85vw] max-w-5xl rounded bg-black">{previewMedia.mime_type.startsWith("video/") ? <AuthenticatedVideo token={token} path={previewMedia.file_url} /> : <AuthenticatedImage token={token} path={previewMedia.file_url} alt={previewMedia.file_name} />}</div></div>}
             {editingMedia && <MediaImageEditor asset={editingMedia} token={token} locale={locale} onClose={() => setEditingMedia(null)} onSave={saveEditedMedia} />}
             {renamingMedia && <div role="dialog" aria-modal="true" aria-label={locale === "vi" ? "Đổi tên tệp" : "Rename file"} onClick={() => setRenamingMedia(null)} className="fixed inset-0 z-[60] grid place-items-center bg-slate-950/60 p-4"><form onSubmit={(event) => { event.preventDefault(); void renameMedia(); }} onClick={(event) => event.stopPropagation()} className="w-full max-w-md space-y-4 rounded-xl bg-white p-5 shadow-xl"><h2 className="font-semibold">{locale === "vi" ? "Đổi tên tệp" : "Rename file"}</h2><input autoFocus value={renameValue} onChange={(event) => setRenameValue(event.target.value)} maxLength={255} required className="w-full rounded-lg border p-2.5" /><div className="flex justify-end gap-2"><button type="button" onClick={() => setRenamingMedia(null)} className="rounded border px-3 py-2 text-sm">{t("common.cancel")}</button><button disabled={busy} className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{t("common.save")}</button></div></form></div>}
+            {rightsMedia && <RightsEditor asset={rightsMedia} locale={locale} busy={busy} onClose={() => setRightsMedia(null)} onSave={async (payload) => {
+              setBusy(true); setError("");
+              try {
+                await request(`/api/media/${rightsMedia.id}`, { method: "PATCH", body: JSON.stringify(payload) });
+                setRightsMedia(null); setNotice(locale === "vi" ? "Đã cập nhật thông tin quyền ảnh." : "Image rights updated.");
+                await loadMedia(mediaPage, mediaSearch);
+              } catch { setError(t("common.serverError")); }
+              finally { setBusy(false); }
+            }} />}
           </>
         )}
 
@@ -791,6 +842,9 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
               if (conflicted.current) return;
               await action(`/api/posts/${selectedPost.id}/submit-review`, "POST", undefined, t("common.success"));
             }}
+            onRewrite={(postId, goal, confirmed) => request<RewriteDraft>(`/api/posts/${postId}/rewrite`, {
+              method: "POST", body: JSON.stringify({ goal, confirm_external_processing: confirmed }),
+            })}
           />
         )}
 
@@ -817,6 +871,90 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
       </div>
     </main>
   );
+}
+
+function RightsEditor({ asset, locale, busy, onClose, onSave }: {
+  asset: Media; locale: string; busy: boolean; onClose: () => void;
+  onSave: (payload: { permission_status: string; rights_basis?: string; rights_holder?: string; rights_evidence_url?: string; usage_permissions: string; confirm_rights: boolean }) => void;
+}) {
+  const vi = locale === "vi";
+  const [status, setStatus] = useState(asset.permission_status);
+  const [confirmed, setConfirmed] = useState(false);
+  return <div role="dialog" aria-modal="true" aria-label={vi ? "Cập nhật quyền hình ảnh" : "Update image rights"} onClick={onClose} className="fixed inset-0 z-[70] grid place-items-center bg-slate-950/60 p-4">
+    <form onSubmit={(event) => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const evidence = String(form.get("rights_evidence_url") ?? "").trim();
+      onSave({ permission_status: status, rights_basis: String(form.get("rights_basis")), rights_holder: String(form.get("rights_holder") ?? ""), ...(evidence ? { rights_evidence_url: evidence } : {}), usage_permissions: String(form.get("usage_permissions")), confirm_rights: confirmed });
+    }} onClick={(event) => event.stopPropagation()} className="w-full max-w-lg space-y-4 rounded-xl bg-white p-5 shadow-xl">
+      <h2 className="font-semibold">{vi ? "Quyền sử dụng hình ảnh" : "Image usage rights"} · {asset.file_name}</h2>
+      <label className="block text-sm">{vi ? "Trạng thái" : "Status"}<select value={status} onChange={(event) => setStatus(event.target.value)} className="mt-1 w-full rounded-lg border p-2.5"><option value="UNVERIFIED">UNVERIFIED</option><option value="PERMITTED">PERMITTED</option><option value="NOT_PERMITTED">NOT_PERMITTED</option></select></label>
+      <label className="block text-sm">{vi ? "Căn cứ quyền" : "Rights basis"}<select name="rights_basis" defaultValue={asset.rights_basis ?? "USER_UPLOAD"} className="mt-1 w-full rounded-lg border p-2.5"><option value="USER_UPLOAD">{vi ? "Ảnh người dùng tải lên" : "User upload"}</option><option value="LICENSED">{vi ? "Được cấp phép" : "Licensed"}</option><option value="OWNER_PERMISSION">{vi ? "Chủ sở hữu cho phép" : "Owner permission"}</option><option value="AI_GENERATED">{vi ? "Ảnh tự tạo" : "AI generated"}</option></select></label>
+      <label className="block text-sm">{vi ? "Chủ sở hữu" : "Rights holder"}<input name="rights_holder" defaultValue={asset.rights_holder ?? ""} maxLength={255} className="mt-1 w-full rounded-lg border p-2.5" /></label>
+      <label className="block text-sm">{vi ? "Liên kết bằng chứng (HTTPS)" : "Evidence link (HTTPS)"}<input name="rights_evidence_url" type="url" defaultValue={asset.rights_evidence_url ?? ""} className="mt-1 w-full rounded-lg border p-2.5" /></label>
+      <label className="block text-sm">{vi ? "Ghi chú quyền sử dụng" : "Rights notes"}<textarea name="usage_permissions" required defaultValue={asset.usage_permissions} maxLength={2000} className="mt-1 min-h-20 w-full rounded-lg border p-2.5" /></label>
+      {status === "PERMITTED" && <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} className="mt-1" />{vi ? "Tôi xác nhận căn cứ và thông tin quyền sử dụng này là chính xác." : "I confirm this rights basis and usage information is accurate."}</label>}
+      <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded border px-3 py-2 text-sm">{vi ? "Hủy" : "Cancel"}</button><button disabled={busy} className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{vi ? "Lưu quyền ảnh" : "Save rights"}</button></div>
+    </form>
+  </div>;
+}
+
+function BrandProfilePanel({ profile, ready, busy, locale, onSave }: {
+  profile: BrandProfile | null; ready: boolean; busy: boolean; locale: string; onSave: (profile: BrandProfile) => void;
+}) {
+  const vi = locale === "vi";
+  const blank: BrandProfile = {
+    brand_name: "", business_description: "", industry: "", products_services: [], target_audience: "",
+    voice_tone: "", content_style: "", preferred_keywords: [], prohibited_keywords: [], key_messages: [],
+    default_cta: "", contact_info: {}, content_rules: "", verified_facts: [], language: vi ? "vi" : "en",
+  };
+  const current = profile ?? blank;
+  const listText = (values: string[]) => values.join("\n");
+  const list = (value: FormDataEntryValue | null) => String(value ?? "").split("\n").map((item) => item.trim()).filter(Boolean);
+  return <form onSubmit={(event) => {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    let contact: Record<string, string>;
+    try { contact = JSON.parse(String(form.get("contact_info") || "{}")) as Record<string, string>; }
+    catch { event.currentTarget.querySelector<HTMLTextAreaElement>("[name='contact_info']")?.setCustomValidity(vi ? "Thông tin liên hệ phải là JSON hợp lệ." : "Contact information must be valid JSON."); event.currentTarget.reportValidity(); return; }
+    const text = (name: string) => String(form.get(name) ?? "");
+    onSave({
+      brand_name: text("brand_name"), business_description: text("business_description"), industry: text("industry"),
+      products_services: list(form.get("products_services")), target_audience: text("target_audience"),
+      voice_tone: text("voice_tone"), content_style: text("content_style"),
+      preferred_keywords: list(form.get("preferred_keywords")), prohibited_keywords: list(form.get("prohibited_keywords")),
+      key_messages: list(form.get("key_messages")), default_cta: text("default_cta"), contact_info: contact,
+      content_rules: text("content_rules"), verified_facts: list(form.get("verified_facts")), language: text("language") as "vi" | "en",
+    });
+  }} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
+    <p className="text-sm text-slate-600">{vi ? "AI chỉ được dùng dữ kiện đã xác minh trong hồ sơ. Thông tin còn thiếu phải được đánh dấu để bạn xác nhận." : "AI uses verified facts from this profile. Missing details must be flagged for your confirmation."}</p>
+    {!ready ? <p className="text-sm text-slate-500">{vi ? "Đang tải…" : "Loading…"}</p> : <>
+      <label className="block text-sm font-medium">{vi ? "Tên thương hiệu" : "Brand name"}<input name="brand_name" required maxLength={255} defaultValue={current.brand_name} className="mt-1 w-full rounded-lg border p-2.5" /></label>
+      <div className="grid gap-3 md:grid-cols-2">
+        <Field label={vi ? "Mô tả doanh nghiệp" : "Business description"} name="business_description" value={current.business_description} />
+        <Field label={vi ? "Ngành hàng" : "Industry"} name="industry" value={current.industry} />
+        <Field label={vi ? "Sản phẩm / dịch vụ (mỗi dòng một mục)" : "Products / services (one per line)"} name="products_services" value={listText(current.products_services)} multiline />
+        <Field label={vi ? "Khách hàng mục tiêu" : "Target audience"} name="target_audience" value={current.target_audience} multiline />
+        <Field label={vi ? "Giọng văn" : "Voice and tone"} name="voice_tone" value={current.voice_tone} multiline />
+        <Field label={vi ? "Phong cách nội dung" : "Content style"} name="content_style" value={current.content_style} multiline />
+        <Field label={vi ? "Từ khóa ưu tiên (mỗi dòng một từ)" : "Preferred keywords (one per line)"} name="preferred_keywords" value={listText(current.preferred_keywords)} multiline />
+        <Field label={vi ? "Từ khóa cấm (mỗi dòng một từ)" : "Prohibited keywords (one per line)"} name="prohibited_keywords" value={listText(current.prohibited_keywords)} multiline />
+        <Field label={vi ? "Thông điệp chính (mỗi dòng một ý)" : "Key messages (one per line)"} name="key_messages" value={listText(current.key_messages)} multiline />
+        <Field label={vi ? "Thông tin đã xác minh (mỗi dòng một dữ kiện)" : "Verified facts (one per line)"} name="verified_facts" value={listText(current.verified_facts)} multiline />
+        <Field label={vi ? "CTA mặc định" : "Default CTA"} name="default_cta" value={current.default_cta} multiline />
+        <Field label={vi ? "Quy định nội dung" : "Content rules"} name="content_rules" value={current.content_rules} multiline />
+        <label className="block text-sm font-medium">{vi ? "Thông tin liên hệ (JSON)" : "Contact information (JSON)"}<textarea name="contact_info" defaultValue={JSON.stringify(current.contact_info, null, 2)} onChange={(event) => event.currentTarget.setCustomValidity("")} className="mt-1 min-h-28 w-full rounded-lg border p-2.5 font-mono text-xs" /></label>
+        <label className="block text-sm font-medium">{vi ? "Ngôn ngữ" : "Language"}<select name="language" defaultValue={current.language} className="mt-1 w-full rounded-lg border p-2.5"><option value="vi">Tiếng Việt</option><option value="en">English</option></select></label>
+      </div>
+      <button disabled={busy} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{vi ? "Lưu hồ sơ thương hiệu" : "Save Brand Profile"}</button>
+    </>}
+  </form>;
+}
+
+function Field({ label, name, value, multiline = false }: { label: string; name: string; value: string; multiline?: boolean }) {
+  return <label className="block text-sm font-medium">{label}{multiline
+    ? <textarea name={name} defaultValue={value} className="mt-1 min-h-20 w-full rounded-lg border p-2.5" />
+    : <input name={name} defaultValue={value} className="mt-1 w-full rounded-lg border p-2.5" />}</label>;
 }
 
 function statusKey(status: string) {
@@ -917,7 +1055,7 @@ function SourcesPanel({ sources, locale, onSubmit, onAction, t }: {
   </>;
 }
 
-function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelect, onSelectedMedia, onDirty, onSave, onSubmitReview }: {
+function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelect, onSelectedMedia, onDirty, onSave, onSubmitReview, onRewrite }: {
   posts: Post[];
   media: Media[];
   token: string;
@@ -928,9 +1066,15 @@ function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelec
   onDirty: () => void;
   onSave: () => void;
   onSubmitReview: () => void;
+  onRewrite: (postId: string, goal: string, confirmed: boolean) => Promise<RewriteDraft>;
 }) {
   const w = useTranslations("workspace.editor");
   const [preview, setPreview] = useState(false);
+  const [goal, setGoal] = useState("");
+  const [confirmExternal, setConfirmExternal] = useState(false);
+  const [rewrite, setRewrite] = useState<RewriteDraft | null>(null);
+  const [rewriteBusy, setRewriteBusy] = useState(false);
+  const [rewriteError, setRewriteError] = useState("");
   if (!selectedPost) return <section className="rounded-xl border border-slate-200 bg-white p-5">
     <label className="block text-sm font-medium">{w("choosePost")}<select onChange={(event) => {
       const post = posts.find((item) => item.id === event.target.value);
@@ -960,6 +1104,32 @@ function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelec
     </section>
     <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
       <h2 className="font-semibold">{w("edited")}</h2>
+      <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50/60 p-3">
+        <label className="block text-sm font-medium">{w("rewriteGoal")}<input value={goal} onChange={(event) => setGoal(event.target.value)} maxLength={500} className="mt-1 w-full rounded-lg border p-2.5" /></label>
+        <label className="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" checked={confirmExternal} onChange={(event) => setConfirmExternal(event.target.checked)} className="mt-0.5" />{w("rewriteConsent")}</label>
+        <button type="button" disabled={rewriteBusy || !goal.trim() || !confirmExternal} onClick={async () => {
+          setRewriteBusy(true); setRewriteError(""); setRewrite(null);
+          try { setRewrite(await onRewrite(selectedPost.id, goal, confirmExternal)); }
+          catch { setRewriteError(w("rewriteUnavailable")); }
+          finally { setRewriteBusy(false); }
+        }} className="rounded-lg border border-blue-300 bg-white px-3 py-2 text-sm font-medium text-blue-800 disabled:opacity-50">{rewriteBusy ? w("rewriteLoading") : w("rewrite")}</button>
+        {rewriteError && <p role="alert" className="text-sm text-red-700">{rewriteError}</p>}
+        {rewrite && <div className="space-y-2 rounded-lg bg-white p-3 text-sm">
+          <p className="font-semibold">{rewrite.title}</p><p className="whitespace-pre-wrap">{rewrite.body}</p>
+          {rewrite.cta && <p><strong>CTA:</strong> {rewrite.cta}</p>}{rewrite.hashtags.length > 0 && <p>#{rewrite.hashtags.join(" #")}</p>}
+          {rewrite.image_suggestion && <p><strong>{w("imageSuggestion")}:</strong> {rewrite.image_suggestion}</p>}
+          {rewrite.warnings.length > 0 && <p className="text-amber-800">{w("warnings")}: {rewrite.warnings.join("; ")}</p>}
+          {rewrite.missing_information.length > 0 && <p className="text-amber-800">{w("missingInformation")}: {rewrite.missing_information.join("; ")}</p>}
+          {rewrite.facts_to_confirm.length > 0 && <p className="text-amber-800">{w("factsToConfirm")}: {rewrite.facts_to_confirm.join("; ")}</p>}
+          <button type="button" onClick={() => {
+            const textarea = document.querySelector<HTMLTextAreaElement>("[name='edited_content']");
+            const hashtags = document.querySelector<HTMLInputElement>("[name='hashtags']");
+            if (textarea) textarea.value = [rewrite.body, rewrite.cta].filter(Boolean).join("\n\n");
+            if (hashtags) hashtags.value = rewrite.hashtags.join(", ");
+            setRewrite(null); onDirty();
+          }} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-semibold text-white">{w("applyRewrite")}</button>
+        </div>}
+      </div>
       <textarea key={selectedPost.id} name="edited_content" defaultValue={selectedPost.edited_content ?? selectedPost.original_content} onChange={onDirty} className="min-h-56 w-full rounded-lg border p-3 text-sm leading-6" />
       <input key={`${selectedPost.id}-hashtags`} name="hashtags" defaultValue={selectedPost.hashtags.join(", ")} onChange={onDirty} placeholder={w("hashtags")} className="w-full rounded-lg border p-2.5 text-sm" />
       <div>

@@ -1,6 +1,7 @@
 {
   "nav": {
     "dashboard": "Dashboard",
+    "brand": "Brand Profile",
     "sources": "Sources",
     "content": "Content Library",
     "media": "Media Library",
@@ -49,6 +50,7 @@
     "email": "Email",
     "password": "Password",
     "fullName": "Full name",
+    "adminBootstrapCode": "Initial administrator setup code (from operator, if provided)",
     "logout": "Sign out",
     "confirm": "Are you sure you want to continue?",
     "search": "Search",
@@ -58,6 +60,7 @@
     "of": "of"
   },
   "workspace": {
+    "brand": { "title": "Brand Profile" },
     "sources": {
       "title": "Content sources",
       "add": "Add source",
@@ -195,7 +198,17 @@
       "images": "Select images",
       "noPost": "Choose a post from the content library.",
       "moveEarlier": "Move image earlier",
-      "moveLater": "Move image later"
+      "moveLater": "Move image later",
+      "rewriteGoal": "Marketing goal",
+      "rewriteConsent": "I confirm this source post and Brand Profile may be sent to the configured AI provider for drafting.",
+      "rewrite": "Generate a new draft",
+      "rewriteLoading": "Generating…",
+      "rewriteUnavailable": "AI drafting is unavailable or not configured. Your draft has not been changed.",
+      "imageSuggestion": "Image suggestion",
+      "warnings": "Warnings",
+      "missingInformation": "Information to add",
+      "factsToConfirm": "Facts to confirm",
+      "applyRewrite": "Use as an editable draft"
     },
     "approvals": {
       "title": "Posts awaiting approval",
