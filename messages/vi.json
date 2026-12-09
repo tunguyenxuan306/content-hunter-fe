@@ -311,7 +311,7 @@
       "noPages": "Tài khoản này chưa có Page nào khả dụng.",
       "notConnected": "Chưa kết nối tài khoản Facebook.",
       "connected": "Đã kết nối tài khoản Facebook.",
-      "missingPermissions": "Chưa cấp một số quyền được yêu cầu. Để đăng bài cần pages_show_list và pages_manage_posts.",
+      "missingPermissions": "Chưa cấp một số quyền được yêu cầu. Để đăng bài cần pages_show_list, pages_read_engagement và pages_manage_posts.",
       "permissionHelp": "pages_read_engagement hỗ trợ đọc thông tin Page; quyền này được hiển thị riêng và không được mặc định là đã cấp.",
       "permissionGranted": "Đã cấp",
       "permissionMissing": "Chưa cấp",

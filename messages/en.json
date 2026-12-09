@@ -311,7 +311,7 @@
       "noPages": "No Pages are available to this account.",
       "notConnected": "No Facebook account is connected.",
       "connected": "Facebook account connected.",
-      "missingPermissions": "Some requested permissions were not granted. Page publishing requires pages_show_list and pages_manage_posts.",
+      "missingPermissions": "Some requested permissions were not granted. Page publishing requires pages_show_list, pages_read_engagement, and pages_manage_posts.",
       "permissionHelp": "pages_read_engagement enables Page information; it is displayed separately and is not assumed to be granted.",
       "permissionGranted": "Granted",
       "permissionMissing": "Not granted",
