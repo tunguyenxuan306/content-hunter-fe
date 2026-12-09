@@ -11,10 +11,16 @@ export class ApiError extends Error {
   }
 }
 
+export type ApiRequestOptions = {
+  /** Route through the frontend's same-origin /api rewrite, even when a public API URL is configured. */
+  useFrontendProxy?: boolean;
+};
+
 export async function apiRequest<T>(
   path: string,
   token: string,
   init: RequestInit = {},
+  options: ApiRequestOptions = {},
 ): Promise<T> {
   const headers = new Headers(init.headers);
   headers.set("Authorization", `Bearer ${token}`);
@@ -22,7 +28,8 @@ export async function apiRequest<T>(
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(`${API_BASE}${path}`, { ...init, headers });
+  const requestBase = options.useFrontendProxy ? "" : API_BASE;
+  const response = await fetch(`${requestBase}${path}`, { ...init, headers });
   if (!response.ok) {
     let code = "http_error";
     let message = response.statusText;

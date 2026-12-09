@@ -41,10 +41,10 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const request = useCallback(async <T,>(path: string, init?: RequestInit) => {
+  const request = useCallback(async <T,>(path: string, init?: RequestInit, options?: { useFrontendProxy?: boolean }) => {
     if (!token) throw new ApiError(401, "unauthorized", "Authentication required");
     try {
-      return await apiRequest<T>(path, token, init);
+      return await apiRequest<T>(path, token, init, options);
     } catch (reason) {
       if (reason instanceof ApiError && reason.status === 401) {
         localStorage.removeItem("content-hunter-token");
@@ -94,7 +94,7 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
     try {
       const result = await request<{ authorization_url: string }>(`/api/facebook/oauth/start?locale=${locale}`, {
         method: "POST",
-      });
+      }, { useFrontendProxy: true });
       window.location.assign(result.authorization_url);
     } catch {
       setBusy(false);
