@@ -244,8 +244,21 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
     setSources(data);
   }, [request]);
   const loadAnalytics = useCallback(async () => {
-    const result = await request<PostAnalytics>("/api/posts/analytics?days=30");
-    setAnalytics(result);
+    const result = await request<Partial<PostAnalytics>>("/api/posts/analytics?days=30");
+    setAnalytics({
+      period_days: result.period_days ?? 30,
+      posts: result.posts ?? 0,
+      daily_frequency: result.daily_frequency ?? [],
+      sources: result.sources ?? [],
+      keywords: result.keywords ?? [],
+      hashtags: result.hashtags ?? [],
+      topics: result.topics ?? [],
+      engagement: result.engagement ?? {
+        posts_with_metrics: 0,
+        totals: null,
+        averages_per_measured_post: { shares: null, comments: null, reactions: null },
+      },
+    });
   }, [request]);
   const loadPosts = useCallback(async (targetPage = page) => {
     const search = (document.querySelector<HTMLInputElement>("[name='content-search']")?.value ?? "").trim();

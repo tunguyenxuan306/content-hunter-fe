@@ -242,6 +242,9 @@
       "dragHint": "Drag a queued post to another day to reschedule it.",
       "cancelSchedule": "Cancel schedule",
       "confirmCancel": "Cancel this scheduled post?",
+      "confirmPublishNow": "Publish this approved post to the selected Facebook Page now? This will create a real post.",
+      "publishingQueued": "Publishing request queued. The post is not confirmed published until Meta returns a successful result.",
+      "confirmRetry": "Retry this post on Facebook now? This will create a real publishing request.",
       "emptyApproved": "No approved posts are available.",
       "weekdays": [
         "Monday",

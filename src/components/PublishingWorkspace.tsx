@@ -302,6 +302,7 @@ export default function PublishingWorkspace({
 
   async function scheduleSelected(publishNow = false) {
     if (!selectedPost) return;
+    if (publishNow && !window.confirm(t("confirmPublishNow"))) return;
     setError("");
     try {
       if (publishNow) {
@@ -319,7 +320,7 @@ export default function PublishingWorkspace({
           }),
         });
       }
-      setNotice(publishNow ? common("success") : t("manualScheduleResult"));
+      setNotice(publishNow ? t("publishingQueued") : t("manualScheduleResult"));
       setSelectedPost("");
       await load();
     } catch {
@@ -373,8 +374,10 @@ export default function PublishingWorkspace({
   }
 
   async function publishNow(item: Schedule) {
+    if (!window.confirm(t("confirmPublishNow"))) return;
     try {
       await request(`/api/schedule/${item.id}/publish-now`, { method: "POST" });
+      setNotice(t("publishingQueued"));
       await load();
     } catch {
       showFailure();
@@ -382,6 +385,7 @@ export default function PublishingWorkspace({
   }
 
   async function retry(item: HistoryItem) {
+    if (!window.confirm(t("confirmRetry"))) return;
     try {
       await request(`/api/schedule/${item.scheduled_post_id}/retry`, { method: "POST" });
       setNotice(t("retryQueued"));

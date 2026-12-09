@@ -242,6 +242,9 @@
       "dragHint": "Kéo bài đang chờ sang ngày khác để đổi lịch.",
       "cancelSchedule": "Hủy lịch",
       "confirmCancel": "Hủy bài viết đã lên lịch này?",
+      "confirmPublishNow": "Đăng bài đã duyệt này lên Facebook Page đang chọn ngay bây giờ? Thao tác này sẽ tạo bài viết thật.",
+      "publishingQueued": "Đã đưa yêu cầu đăng vào hàng đợi. Chỉ xác nhận thành công sau khi Meta trả về kết quả đăng bài.",
+      "confirmRetry": "Thử đăng lại bài này lên Facebook ngay bây giờ? Thao tác này sẽ gửi yêu cầu đăng bài thật.",
       "emptyApproved": "Không có bài viết đã duyệt.",
       "weekdays": [
         "Thứ Hai",

@@ -75,6 +75,7 @@ beforeEach(() => {
     }
     if (url === "/api/facebook/destination") return response({ selected_page_id: page.id });
     if (url === "/api/schedule/auto" && init?.method === "POST") return response({ scheduled: 1, items: [] }, 202);
+    if (url === "/api/schedule/now" && init?.method === "POST") return response({ id: "scheduled-now", status: "QUEUED" }, 202);
     if (url === "/api/schedule" && init?.method === "POST") {
       return response({ id: "scheduled-1", status: "QUEUED" }, 201);
     }
@@ -119,6 +120,17 @@ describe("Phase 3 publishing screens", () => {
       const body = JSON.parse(String(init.body));
       return body.post_id === "approved-post" && body.page_id === page.id;
     })).toBe(true));
+  });
+
+  it("confirms a real publish and reports it queued instead of successful", async () => {
+    renderIntl("en", <PublishingWorkspace locale="en" mode="publishing" />);
+    await screen.findByRole("option", { name: "Approved caption" });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "approved-post" } });
+    fireEvent.click(screen.getByRole("button", { name: "Publish now" }));
+    await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => url === "/api/schedule/now" && init?.method === "POST")).toBe(true));
+    expect(window.confirm).toHaveBeenCalledWith(en.workspace.publishing.confirmPublishNow);
+    expect(await screen.findByRole("status")).toHaveTextContent(en.workspace.publishing.publishingQueued);
+    expect(screen.getByRole("status")).not.toHaveTextContent(en.common.success);
   });
 
   it("sends only selected approved posts to automatic scheduling", async () => {
