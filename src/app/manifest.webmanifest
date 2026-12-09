@@ -1,0 +1,17 @@
+{
+  "name": "Content Hunter",
+  "short_name": "Content Hunter",
+  "description": "Authorized social content management and scheduling",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#175bff",
+  "icons": [
+    {
+      "src": "/icon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

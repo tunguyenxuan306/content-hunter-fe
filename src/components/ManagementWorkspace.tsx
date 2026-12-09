@@ -49,10 +49,25 @@ type Post = {
   status: string;
   media_asset_ids: string[];
   hashtags: string[];
+  facebook_metrics: { shares: number | null; comments: number | null; reactions: number | null; observed_at?: string } | null;
   edit_version: number;
   media: Media[];
 };
 type Page<T> = { items: T[]; total: number; page: number; page_size: number; pages: number; storage_usage_bytes?: number };
+type PostAnalytics = {
+  period_days: number;
+  posts: number;
+  daily_frequency: Array<{ date: string; count: number }>;
+  sources: Array<{ source_id: string; source_name: string; posts: number; posts_per_day: number }>;
+  keywords: Array<{ term: string; count: number }>;
+  hashtags: Array<{ term: string; count: number }>;
+  topics: Array<{ term: string; count: number }>;
+  engagement: {
+    posts_with_metrics: number;
+    totals: { shares: number; comments: number; reactions: number } | null;
+    averages_per_measured_post: { shares: number | null; comments: number | null; reactions: number | null };
+  };
+};
 
 export function AuthPanel({ locale, onAuthenticated }: { locale: string; onAuthenticated: (token: string) => void }) {
   const t = useTranslations("common");
@@ -175,6 +190,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
   const [busy, setBusy] = useState(false);
   const [sources, setSources] = useState<Source[]>([]);
   const [posts, setPosts] = useState<Post[]>([]);
+  const [analytics, setAnalytics] = useState<PostAnalytics | null>(null);
   const [media, setMedia] = useState<Media[]>([]);
   const [mediaSearch, setMediaSearch] = useState("");
   const [mediaFilter, setMediaFilter] = useState("all");
@@ -227,6 +243,10 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
     const data = await request<Source[]>("/api/sources");
     setSources(data);
   }, [request]);
+  const loadAnalytics = useCallback(async () => {
+    const result = await request<PostAnalytics>("/api/posts/analytics?days=30");
+    setAnalytics(result);
+  }, [request]);
   const loadPosts = useCallback(async (targetPage = page) => {
     const search = (document.querySelector<HTMLInputElement>("[name='content-search']")?.value ?? "").trim();
     const sourceId = document.querySelector<HTMLSelectElement>("[name='content-source']")?.value ?? "";
@@ -270,7 +290,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
     try {
       if (moduleKey === "sources") await loadSources();
       if (moduleKey === "content") {
-        await Promise.all([loadSources(), loadPosts()]);
+        await Promise.all([loadSources(), loadPosts(), loadAnalytics()]);
       }
       if (moduleKey === "media") await loadMedia();
       if (moduleKey === "editor") {
@@ -291,7 +311,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
     } finally {
       setBusy(false);
     }
-  }, [loadMedia, loadPosts, loadSources, moduleKey, request, t]);
+  }, [loadAnalytics, loadMedia, loadPosts, loadSources, moduleKey, request, t]);
 
   useEffect(() => {
     if (token) void refresh();
@@ -625,6 +645,15 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
 
         {moduleKey === "content" && (
           <>
+            {analytics && <section aria-label={t("workspace.content.analyticsTitle")} className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 md:grid-cols-3">
+              <div className="md:col-span-3"><h2 className="font-semibold text-slate-900">{t("workspace.content.analyticsTitle")}</h2><p className="mt-1 text-xs text-slate-500">{t("workspace.content.analyticsBasis")}</p></div>
+              <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">{t("workspace.content.apiPosts")}</p><p className="mt-1 text-2xl font-semibold">{analytics.posts}</p><p className="text-xs text-slate-500">{t("workspace.content.lastDays", { days: analytics.period_days })}</p></div>
+              <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">{t("workspace.content.measuredPosts")}</p><p className="mt-1 text-2xl font-semibold">{analytics.engagement.posts_with_metrics}</p><p className="text-xs text-slate-500">{analytics.engagement.totals ? `${t("workspace.content.reactions")}: ${analytics.engagement.totals.reactions} · ${t("workspace.content.comments")}: ${analytics.engagement.totals.comments} · ${t("workspace.content.shares")}: ${analytics.engagement.totals.shares}` : t("workspace.content.metricsUnavailable")}</p></div>
+              <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">{t("workspace.content.avgPostsPerDay")}</p><p className="mt-1 text-2xl font-semibold">{analytics.daily_frequency.length ? (analytics.posts / analytics.period_days).toFixed(1) : "0.0"}</p><p className="text-xs text-slate-500">{t("workspace.content.dailyFrequency")}</p></div>
+              <div><p className="mb-2 text-xs font-semibold uppercase text-slate-500">{t("workspace.content.topKeywords")}</p><div className="flex flex-wrap gap-2">{analytics.keywords.slice(0, 6).map((item) => <span key={item.term} className="rounded-full bg-blue-50 px-2.5 py-1 text-xs text-blue-800">{item.term} · {item.count}</span>)}{analytics.keywords.length === 0 && <span className="text-xs text-slate-400">—</span>}</div></div>
+              <div><p className="mb-2 text-xs font-semibold uppercase text-slate-500">{t("workspace.content.topTopics")}</p><div className="flex flex-wrap gap-2">{analytics.topics.slice(0, 6).map((item) => <span key={item.term} className="rounded-full bg-violet-50 px-2.5 py-1 text-xs text-violet-800">{item.term} · {item.count}</span>)}{analytics.topics.length === 0 && <span className="text-xs text-slate-400">—</span>}</div></div>
+              <div><p className="mb-2 text-xs font-semibold uppercase text-slate-500">{t("workspace.content.topHashtags")}</p><div className="flex flex-wrap gap-2">{analytics.hashtags.slice(0, 6).map((item) => <span key={item.term} className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs text-emerald-800">#{item.term} · {item.count}</span>)}{analytics.hashtags.length === 0 && <span className="text-xs text-slate-400">—</span>}</div></div>
+            </section>}
             <section className="rounded-xl border border-slate-200 bg-white p-4">
               <form onSubmit={(event) => { event.preventDefault(); void loadPosts(1); }} className="grid gap-3 md:grid-cols-3 lg:grid-cols-6">
                 <input name="content-search" defaultValue={initialSearch} placeholder={t("workspace.content.search")} className="rounded-lg border p-2 text-sm" />
@@ -808,7 +837,8 @@ function PostCard({ post, selected, onSelect, locale, t }: { post: Post; selecte
     </div>
     <p className="mb-1 text-sm font-semibold text-slate-800">{post.source_name}</p>
     <p className="line-clamp-5 whitespace-pre-wrap text-sm text-slate-600">{post.edited_content ?? post.original_content}</p>
-    <p className="mt-3 text-xs text-slate-400">{new Date(post.collected_at).toLocaleString(locale)}</p>
+    <p className="mt-3 text-xs text-slate-400">{t("workspace.content.published")}: {new Date(post.original_publication_date).toLocaleString(locale)}</p>
+    {post.facebook_metrics && <p className="mt-1 text-xs text-slate-500">{t("workspace.content.engagement")}: {t("workspace.content.reactions")} {post.facebook_metrics.reactions ?? "—"} · {t("workspace.content.comments")} {post.facebook_metrics.comments ?? "—"} · {t("workspace.content.shares")} {post.facebook_metrics.shares ?? "—"}</p>}
     <div className="mt-3 flex flex-wrap gap-2">
       <Link href={`/${locale}/editor?id=${post.id}`} className="rounded border px-3 py-1.5 text-xs text-blue-700">{t("workspace.content.edit")}</Link>
       <a href={post.source_url} target="_blank" rel="noreferrer" className="rounded border px-3 py-1.5 text-xs">{t("workspace.editor.sourceLink")}</a>
@@ -828,6 +858,7 @@ function SourcesPanel({ sources, locale, onSubmit, onAction, t }: {
   const accessKey = (status: string) => ({
     CONNECTED: "connected",
     PENDING_AUTHORIZATION: "pendingAuthorization",
+    PENDING_PPCA: "pendingPpca",
     UNSUPPORTED: "unsupported",
     DISCONNECTED: "disconnected",
     ERROR: "error",
@@ -859,6 +890,7 @@ function SourcesPanel({ sources, locale, onSubmit, onAction, t }: {
           <a href={source.source_url} target="_blank" rel="noreferrer" className="mt-1 block max-w-xl truncate text-xs text-blue-600">{source.source_url}</a>
           <p className="mt-2 text-xs text-slate-500">{w(source.source_type === "facebook_page" ? "page" : source.source_type === "facebook_group" ? "group" : "external")} · {source.collection_frequency_minutes} {w("minutes")} · {source.enabled ? w("enabled") : w("disabled")}</p>
           <p className="mt-1 text-xs text-slate-500">{w("lastCollected")}: {source.last_successful_collection ? new Date(source.last_successful_collection).toLocaleString() : "—"}</p>
+          {source.error_message && <p className="mt-1 text-xs text-amber-800">{source.error_message}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
           <button onClick={() => setEditSource(source)} className="rounded border px-3 py-1.5 text-xs">{w("edit")}</button>

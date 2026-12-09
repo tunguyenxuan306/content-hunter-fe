@@ -95,6 +95,7 @@
       "noScanJobs": "Chưa có lần kiểm tra nào.",
       "connected": "Đã kết nối",
       "pendingAuthorization": "Chờ cấp quyền",
+      "pendingPpca": "Chờ Meta phê duyệt PPCA",
       "unsupported": "Không được hỗ trợ",
       "disconnected": "Đã ngắt kết nối",
       "error": "Lỗi",
@@ -107,6 +108,8 @@
       "scanBlocked": "Bị chặn do thiếu quyền",
       "scanCompleted": "Đã hoàn tất",
       "scanFailed": "Thu thập lỗi",
+      "scanPartial": "Thu thập một phần (đạt giới hạn mỗi lần quét)",
+      "scanRateLimited": "Đang chờ Meta gỡ giới hạn API",
       "collectionUnavailable": "Chưa có trình kết nối nguồn được cấp quyền."
     },
     "content": {
@@ -144,7 +147,23 @@
       "archived": "Đã lưu trữ",
       "externalIdOptional": "ID bài viết nguồn (không bắt buộc)",
       "sourceUrlOptional": "URL bài viết gốc (không bắt buộc)",
-      "optionalMedia": "Ảnh/video đính kèm (không bắt buộc)"
+      "optionalMedia": "Ảnh/video đính kèm (không bắt buộc)",
+      "analyticsTitle": "Phân tích nội dung Facebook",
+      "analyticsBasis": "Tính từ bài viết và số tương tác Meta Graph API thực sự trả về; không ước tính hoặc scraping.",
+      "apiPosts": "Bài viết lấy từ Graph API",
+      "lastDays": "Trong {days} ngày gần đây",
+      "measuredPosts": "Bài có số liệu tương tác",
+      "metricsUnavailable": "Meta chưa trả số liệu tương tác trong giai đoạn này.",
+      "reactions": "Cảm xúc",
+      "comments": "Bình luận",
+      "shares": "Lượt chia sẻ",
+      "avgPostsPerDay": "Bài đăng trung bình mỗi ngày",
+      "dailyFrequency": "Tần suất đăng",
+      "topKeywords": "Từ khóa thường gặp",
+      "topTopics": "Chủ đề thường gặp",
+      "topHashtags": "Hashtag thường gặp",
+      "published": "Đăng lúc",
+      "engagement": "Tương tác Meta"
     },
     "media": {
       "title": "Thư viện ảnh và video",

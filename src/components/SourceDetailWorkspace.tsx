@@ -92,8 +92,8 @@ export default function SourceDetailWorkspace({ locale, sourceId }: { locale: st
         <section className="rounded-xl border border-slate-200 bg-white p-5">
           <h2 className="font-semibold">{t("workspace.sources.scanJobs")}</h2>
           {data.scan_jobs.length ? <div className="mt-3 divide-y">{data.scan_jobs.map((job) => <div key={job.id} className="py-3 text-sm">
-            <p>{t(job.status === "QUEUED" ? "workspace.sources.scanQueued" : job.status === "RUNNING" ? "workspace.sources.scanRunning" : job.status === "BLOCKED" ? "workspace.sources.scanBlocked" : job.status === "COMPLETED" ? "workspace.sources.scanCompleted" : "workspace.sources.scanFailed")} · {new Date(job.started_at).toLocaleString(locale)}</p>
-            {job.status === "COMPLETED" && <p className="mt-1 text-xs text-slate-500">{job.items_found} {t("workspace.sources.postsCollected")}</p>}
+            <p>{t(job.status === "QUEUED" ? "workspace.sources.scanQueued" : job.status === "RUNNING" ? "workspace.sources.scanRunning" : job.status === "BLOCKED" ? "workspace.sources.scanBlocked" : job.status === "COMPLETED" ? "workspace.sources.scanCompleted" : job.status === "PARTIAL" ? "workspace.sources.scanPartial" : job.status === "RATE_LIMITED" ? "workspace.sources.scanRateLimited" : "workspace.sources.scanFailed")} · {new Date(job.started_at).toLocaleString(locale)}</p>
+            {["COMPLETED", "PARTIAL"].includes(job.status) && <p className="mt-1 text-xs text-slate-500">{job.items_found} {t("workspace.sources.postsCollected")}</p>}
             {job.error_message && <p className="mt-1 text-xs text-amber-700">{job.error_message}</p>}
           </div>)}</div> : <p className="mt-2 text-sm text-slate-500">{t("workspace.sources.noScanJobs")}</p>}
         </section>

@@ -95,6 +95,7 @@
       "noScanJobs": "No checks have been run.",
       "connected": "Connected",
       "pendingAuthorization": "Pending authorization",
+      "pendingPpca": "Waiting for Meta PPCA approval",
       "unsupported": "Unsupported",
       "disconnected": "Disconnected",
       "error": "Error",
@@ -107,6 +108,8 @@
       "scanBlocked": "Blocked by missing access",
       "scanCompleted": "Completed",
       "scanFailed": "Collection failed",
+      "scanPartial": "Partial collection (scan limit reached)",
+      "scanRateLimited": "Waiting for Meta API rate limit to reset",
       "collectionUnavailable": "No authorized source adapter is configured."
     },
     "content": {
@@ -145,6 +148,22 @@
       "externalIdOptional": "Source post ID (optional)",
       "sourceUrlOptional": "Original post URL (optional)",
       "optionalMedia": "Attach photo/video (optional)"
+      ,"analyticsTitle": "Facebook content insights"
+      ,"analyticsBasis": "Calculated from posts and engagement counts returned by Meta Graph API. No estimates or scraped data."
+      ,"apiPosts": "Posts collected from Graph API"
+      ,"lastDays": "Last {days} days"
+      ,"measuredPosts": "Posts with engagement data"
+      ,"metricsUnavailable": "Meta did not return engagement data for this period."
+      ,"reactions": "Reactions"
+      ,"comments": "Comments"
+      ,"shares": "Shares"
+      ,"avgPostsPerDay": "Average posts per day"
+      ,"dailyFrequency": "Posting frequency"
+      ,"topKeywords": "Frequent keywords"
+      ,"topTopics": "Frequent topics"
+      ,"topHashtags": "Frequent hashtags"
+      ,"published": "Published"
+      ,"engagement": "Meta engagement"
     },
     "media": {
       "title": "Photo and video library",
