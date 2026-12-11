@@ -67,7 +67,13 @@ export default function AutomationWorkspace({ locale }: { locale: string }) {
   useEffect(() => {
     if (!token) return;
     const timer = window.setInterval(() => {
-      void apiRequest<Control>("/api/automation/control", token).then(setControl).catch(() => undefined);
+      void apiRequest<Control>("/api/automation/control", token).then(setControl).catch(() => {
+        setControl((current) => current ? {
+          ...current,
+          worker: current.worker ? { ...current.worker, status: current.worker.status === "offline" ? "offline" : "stale" } : { status: "stale", last_seen_at: null },
+          beat: current.beat ? { ...current.beat, status: current.beat.status === "offline" ? "offline" : "stale" } : { status: "stale", last_seen_at: null },
+        } : current);
+      });
     }, 15000);
     return () => window.clearInterval(timer);
   }, [token]);
@@ -171,8 +177,9 @@ export default function AutomationWorkspace({ locale }: { locale: string }) {
         <section className={`${section} grid gap-3 sm:grid-cols-2`} aria-label={vi ? "Trạng thái tiến trình nền" : "Background process status"}>
           {([ ["worker", control?.worker], ["beat", control?.beat] ] as const).map(([role, state]) => <div key={role} className="flex items-center justify-between rounded-lg bg-slate-50 p-3">
             <span className="text-sm font-medium">{role === "worker" ? "Celery Worker" : "Celery Beat"}</span>
-            <span className={`text-sm font-semibold ${state?.status === "online" ? "text-emerald-700" : state?.status === "stale" ? "text-amber-700" : "text-red-700"}`}>
-              {state?.status === "online" ? (vi ? "Đang hoạt động" : "Online") : state?.status === "stale" ? (vi ? "Tín hiệu cũ" : "Stale") : (vi ? "Ngoại tuyến — tác vụ chưa xử lý" : "Offline — jobs remain pending")}
+            <span className={`text-sm font-semibold ${state?.status === "online" ? "text-emerald-700" : state?.status === "stale" ? "text-amber-700" : state?.status === "offline" ? "text-red-700" : "text-slate-500"}`}>
+              <span className="block">{state?.status === "online" ? (vi ? "Đang hoạt động" : "Online") : state?.status === "stale" ? (vi ? "Không xác nhận được — tín hiệu cũ" : "Unconfirmed — stale heartbeat") : state?.status === "offline" ? (vi ? "Ngoại tuyến — tác vụ chưa xử lý" : "Offline — jobs remain pending") : (vi ? "Chưa có dữ liệu heartbeat" : "Heartbeat unavailable")}</span>
+              <span className="block text-xs font-normal text-slate-500">{state?.last_seen_at ? (vi ? "Heartbeat cuối: " : "Last heartbeat: ") + new Date(state.last_seen_at).toLocaleString(locale) : state?.status === "offline" ? (vi ? "Chưa nhận heartbeat" : "No heartbeat received") : (vi ? "Chưa xác nhận được thời điểm" : "Heartbeat time not confirmed")}</span>
             </span>
           </div>)}
         </section>
