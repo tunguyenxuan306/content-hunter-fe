@@ -17,6 +17,7 @@ vi.mock("@/lib/api", () => ({
       this.code = code;
     }
   },
+  apiErrorMessage: (reason: unknown, fallback: string) => reason instanceof Error ? reason.message : fallback,
   apiRequest: apiRequestMock,
 }));
 

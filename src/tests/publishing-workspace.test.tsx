@@ -27,6 +27,7 @@ const page = {
 };
 const fetchMock = vi.fn();
 let autoScheduleEnabled = false;
+let scheduleErrorMessage: string | null = null;
 
 function response(data: unknown, status = 200) {
   return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json" } });
@@ -42,6 +43,7 @@ function renderIntl(locale: "vi" | "en", children: ReactNode) {
 
 beforeEach(() => {
   autoScheduleEnabled = false;
+  scheduleErrorMessage = null;
   localStorage.setItem("content-hunter-token", "test-token");
   fetchMock.mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -77,6 +79,7 @@ beforeEach(() => {
     if (url === "/api/schedule/auto" && init?.method === "POST") return response({ scheduled: 1, items: [] }, 202);
     if (url === "/api/schedule/now" && init?.method === "POST") return response({ id: "scheduled-now", status: "QUEUED" }, 202);
     if (url === "/api/schedule" && init?.method === "POST") {
+      if (scheduleErrorMessage) return response({ error: { code: "schedule_blocked", message: scheduleErrorMessage } }, 409);
       return response({ id: "scheduled-1", status: "QUEUED" }, 201);
     }
     return response({ items: [], total: 0, page: 1, page_size: 100, pages: 0 });
@@ -115,11 +118,22 @@ describe("Phase 3 publishing screens", () => {
     await screen.findByRole("option", { name: "Approved caption" });
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "approved-post" } });
     fireEvent.click(screen.getByRole("button", { name: "Schedule post" }));
+    expect(window.confirm).toHaveBeenCalledWith(en.workspace.publishing.confirmSchedule);
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => {
       if (url !== "/api/schedule" || init?.method !== "POST") return false;
       const body = JSON.parse(String(init.body));
       return body.post_id === "approved-post" && body.page_id === page.id;
     })).toBe(true));
+  });
+
+  it("shows the API reason when a schedule request is rejected", async () => {
+    scheduleErrorMessage = "Approval snapshot is no longer valid.";
+    renderIntl("en", <PublishingWorkspace locale="en" mode="publishing" />);
+    await screen.findByRole("option", { name: "Approved caption" });
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "approved-post" } });
+    fireEvent.click(screen.getByRole("button", { name: "Schedule post" }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(scheduleErrorMessage);
   });
 
   it("confirms a real publish and reports it queued instead of successful", async () => {
@@ -139,6 +153,7 @@ describe("Phase 3 publishing screens", () => {
     const selectPost = await screen.findByRole("checkbox", { name: /Approved caption/ });
     fireEvent.click(selectPost);
     fireEvent.click(screen.getByRole("button", { name: "Schedule approved posts" }));
+    expect(window.confirm).toHaveBeenCalledWith(en.workspace.publishing.confirmAutoSchedule.replace("{count}", "1"));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => {
       if (url !== "/api/schedule/auto" || init?.method !== "POST") return false;
       return JSON.parse(String(init.body)).post_ids?.[0] === "approved-post";

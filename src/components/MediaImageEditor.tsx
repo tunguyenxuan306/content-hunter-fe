@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiUrl } from "@/lib/api";
+import { authenticatedFetch } from "@/lib/api";
 
 type EditableMedia = {
   file_name: string;
@@ -51,10 +51,7 @@ export default function MediaImageEditor({ asset, token, locale, onClose, onSave
     let active = true;
     setImage(null);
     setLoadError("");
-    fetch(apiUrl(asset.file_url), {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: controller.signal,
-    })
+    authenticatedFetch(asset.file_url, token, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error("image_load_failed");
         return response.blob();

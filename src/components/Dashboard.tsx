@@ -1,6 +1,6 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
+import { FormEvent, useCallback, useEffect, useState } from "react";
 import {
   Bell,
   CheckCircle2,
@@ -13,7 +13,8 @@ import { useTranslations } from "next-intl";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AuthPanel } from "./ManagementWorkspace";
-import { ApiError, apiRequest } from "@/lib/api";
+import { apiErrorMessage, apiRequest } from "@/lib/api";
+import { FullPageLoading, SectionLoading } from "@/components/LoadingState";
 
 type Summary = {
   collected_today: number;
@@ -36,29 +37,32 @@ export default function Dashboard({ locale }: { locale: string }) {
   const [ready, setReady] = useState(false);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [dataLoading, setDataLoading] = useState(true);
   const [search, setSearch] = useState("");
-  const [error, setError] = useState(false);
+  const [error, setError] = useState("");
   useEffect(() => {
     setToken(localStorage.getItem("content-hunter-token"));
     setReady(true);
   }, []);
-  useEffect(() => {
+  const loadDashboard = useCallback(async () => {
     if (!token) return;
-    Promise.all([
+    setDataLoading(true);
+    setError("");
+    try {
+      const [dashboard, user] = await Promise.all([
       apiRequest<Summary>("/api/dashboard/summary", token),
       apiRequest<UserProfile>("/api/auth/me", token),
-    ])
-      .then(([dashboard, user]) => { setSummary(dashboard); setProfile(user); })
-      .catch((reason: unknown) => {
-        if (reason instanceof ApiError && reason.status === 401) {
-          localStorage.removeItem("content-hunter-token");
-          setToken(null);
-          window.dispatchEvent(new Event("content-hunter-auth"));
-        } else {
-          setError(true);
-        }
-      });
-  }, [token]);
+      ]);
+      setSummary(dashboard);
+      setProfile(user);
+    } catch (reason) {
+      setError(apiErrorMessage(reason, t("common.serverError")));
+    } finally {
+      setDataLoading(false);
+    }
+  }, [token, t]);
+
+  useEffect(() => { void loadDashboard(); }, [loadDashboard]);
 
   function searchContent(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -79,7 +83,7 @@ export default function Dashboard({ locale }: { locale: string }) {
     ["approved", summary?.approved ?? 0, "bg-emerald-50 text-emerald-700"],
   ];
 
-  if (!ready) return <main className="p-8 text-sm text-slate-500">{t("common.loading")}</main>;
+  if (!ready) return <FullPageLoading locale={locale} />;
   if (!token) return <AuthPanel locale={locale} onAuthenticated={setToken} />;
 
   return (
@@ -120,8 +124,8 @@ export default function Dashboard({ locale }: { locale: string }) {
           <div className="mt-4 grid gap-4 xl:grid-cols-3">
             <article className="rounded-xl border border-slate-200 bg-white p-5 xl:col-span-2">
               <div className="mb-5 flex items-center justify-between"><h2 className="font-semibold text-slate-900">{t("dashboard.upcoming")}</h2><Link href={`/${locale}/calendar`} className="text-sm font-medium text-blue-600">{t("dashboard.viewCalendar")}</Link></div>
-              {error && <p role="alert" className="mb-3 text-sm text-red-600">{t("common.serverError")}</p>}
-              {!summary?.upcoming.length ? <div className="rounded-lg border border-dashed border-slate-200 py-12 text-center text-sm text-slate-500">{summary ? t("dashboard.noPosts") : t("common.loading")}</div> :
+              {error && <div role="alert" className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800"><span>{error}</span><button type="button" onClick={() => void loadDashboard()} disabled={dataLoading} aria-busy={dataLoading} className="rounded border border-red-300 px-3 py-1.5 font-medium">{t("common.retry")}</button></div>}
+              {dataLoading && !summary ? <SectionLoading locale={locale} rows={4} /> : !summary?.upcoming.length ? <div className="rounded-lg border border-dashed border-slate-200 py-12 text-center text-sm text-slate-500">{t("dashboard.noPosts")}</div> :
                 <div className="divide-y divide-slate-100">{summary.upcoming.map((item) => <div key={item.id} className="flex items-start justify-between gap-4 py-3">
                   <div className="min-w-0"><p className="truncate text-sm font-medium text-slate-800">{item.content}</p><p className="mt-1 text-xs text-slate-500">{item.source_name}</p></div>
                   <time className="shrink-0 text-xs text-slate-500">{new Date(item.scheduled_at).toLocaleString(locale)}</time>

@@ -1,11 +1,12 @@
 "use client";
 
-import { DragEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import Image from "next/image";
-import { ApiError, apiRequest, apiUrl } from "@/lib/api";
+import { ApiError, apiErrorMessage, apiRequest, authenticatedFetch } from "@/lib/api";
 import { AuthPanel } from "./ManagementWorkspace";
+import { FullPageLoading, SectionLoading } from "@/components/LoadingState";
 
 type Slot = { time: string; enabled: boolean };
 type ScheduleSettings = {
@@ -151,6 +152,7 @@ function localClock(value: string, timeZone: string) {
 function StatusBadge({ status, label }: { status: string; label: string }) {
   const color = status === "PUBLISHED" ? "bg-emerald-100 text-emerald-800"
     : status === "FAILED" || status === "UNKNOWN" || status === "NEEDS_RECONCILIATION" ? "bg-red-100 text-red-800"
+      : status === "MISSED" ? "bg-amber-100 text-amber-900"
       : status === "PUBLISHING" ? "bg-blue-100 text-blue-800"
         : status === "CANCELLED" ? "bg-slate-100 text-slate-600"
           : "bg-amber-100 text-amber-800";
@@ -162,10 +164,7 @@ function ProtectedMediaImage({ token, assetId, alt }: { token: string; assetId: 
   useEffect(() => {
     let objectUrl = "";
     const controller = new AbortController();
-    fetch(apiUrl(`/api/media/${assetId}/thumbnail`), {
-      headers: { Authorization: `Bearer ${token}` },
-      signal: controller.signal,
-    })
+    authenticatedFetch(`/api/media/${assetId}/thumbnail`, token, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error("Image request failed");
         return response.blob();
@@ -210,6 +209,7 @@ export default function PublishingWorkspace({
   const [reconcileConfirmation, setReconcileConfirmation] = useState(false);
   const [facebookPostId, setFacebookPostId] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const operationLock = useRef(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
@@ -221,15 +221,7 @@ export default function PublishingWorkspace({
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit) => {
     if (!token) throw new ApiError(401, "unauthorized", "Authentication required");
-    try {
-      return await apiRequest<T>(path, token, init);
-    } catch (reason) {
-      if (reason instanceof ApiError && reason.status === 401) {
-        localStorage.removeItem("content-hunter-token");
-        setToken(null);
-      }
-      throw reason;
-    }
+    return apiRequest<T>(path, token, init);
   }, [token]);
 
   const load = useCallback(async () => {
@@ -263,8 +255,8 @@ export default function PublishingWorkspace({
         const firstSlot = currentSettings.time_slots.find((slot) => slot.enabled)?.time ?? "08:00";
         setScheduleInput(`${dateKey}T${firstSlot}`);
       }
-    } catch {
-      setError(common("serverError"));
+    } catch (reason) {
+      setError(apiErrorMessage(reason, common("serverError")));
     } finally {
       setBusy(false);
     }
@@ -281,12 +273,25 @@ export default function PublishingWorkspace({
     return schedules.filter((item) => keys.has(localDateKey(new Date(item.scheduled_at), settings.timezone)));
   }, [schedules, calendar.days, settings.timezone]);
 
-  function showFailure() {
-    setError(t("requestError"));
+  function showFailure(reason?: unknown) {
+    setError(apiErrorMessage(reason, t("requestError")));
     setNotice("");
   }
 
+  function beginOperation() {
+    if (busy || operationLock.current) return false;
+    operationLock.current = true;
+    setBusy(true);
+    return true;
+  }
+
+  function endOperation() {
+    operationLock.current = false;
+    setBusy(false);
+  }
+
   async function saveSettings() {
+    if (!beginOperation()) return;
     setError("");
     try {
       const updated = await request<ScheduleSettings>("/api/schedule/settings", {
@@ -295,14 +300,18 @@ export default function PublishingWorkspace({
       });
       setSettings(updated);
       setNotice(t("settingsSaved"));
-    } catch {
-      showFailure();
+    } catch (reason) {
+      showFailure(reason);
+    } finally {
+      endOperation();
     }
   }
 
   async function scheduleSelected(publishNow = false) {
     if (!selectedPost) return;
     if (publishNow && !window.confirm(t("confirmPublishNow"))) return;
+    if (!publishNow && !window.confirm(t("confirmSchedule"))) return;
+    if (!beginOperation()) return;
     setError("");
     try {
       if (publishNow) {
@@ -323,13 +332,17 @@ export default function PublishingWorkspace({
       setNotice(publishNow ? t("publishingQueued") : t("manualScheduleResult"));
       setSelectedPost("");
       await load();
-    } catch {
-      showFailure();
+    } catch (reason) {
+      showFailure(reason);
+    } finally {
+      endOperation();
     }
   }
 
   async function scheduleAutomatically() {
     if (!autoSelectedPostIds.length) return;
+    if (!window.confirm(t("confirmAutoSchedule", { count: autoSelectedPostIds.length }))) return;
+    if (!beginOperation()) return;
     try {
       const result = await request<{ scheduled: number }>("/api/schedule/auto", {
         method: "POST",
@@ -337,18 +350,24 @@ export default function PublishingWorkspace({
       });
       setNotice(t("autoScheduleResult", { count: result.scheduled }));
       await load();
-    } catch {
-      showFailure();
+    } catch (reason) {
+      showFailure(reason);
+    } finally {
+      endOperation();
     }
   }
 
   async function cancelSchedule(item: Schedule) {
     if (!window.confirm(t("confirmCancel"))) return;
+    if (!beginOperation()) return;
     try {
       await request(`/api/schedule/${item.id}`, { method: "DELETE" });
+      setNotice(t("scheduleCancelled"));
       await load();
-    } catch {
-      showFailure();
+    } catch (reason) {
+      showFailure(reason);
+    } finally {
+      endOperation();
     }
   }
 
@@ -358,6 +377,8 @@ export default function PublishingWorkspace({
     const item = schedules.find((schedule) => schedule.id === scheduleId);
     if (!item || item.status !== "QUEUED") return;
     const clock = localClock(item.scheduled_at, settings.timezone);
+    if (!window.confirm(t("confirmReschedule"))) return;
+    if (!beginOperation()) return;
     try {
       await request(`/api/schedule/${scheduleId}`, {
         method: "PATCH",
@@ -368,35 +389,44 @@ export default function PublishingWorkspace({
       });
       setNotice(t("manualScheduleResult"));
       await load();
-    } catch {
-      showFailure();
+    } catch (reason) {
+      showFailure(reason);
+    } finally {
+      endOperation();
     }
   }
 
   async function publishNow(item: Schedule) {
     if (!window.confirm(t("confirmPublishNow"))) return;
+    if (!beginOperation()) return;
     try {
       await request(`/api/schedule/${item.id}/publish-now`, { method: "POST" });
       setNotice(t("publishingQueued"));
       await load();
-    } catch {
-      showFailure();
+    } catch (reason) {
+      showFailure(reason);
+    } finally {
+      endOperation();
     }
   }
 
   async function retry(item: HistoryItem) {
     if (!window.confirm(t("confirmRetry"))) return;
+    if (!beginOperation()) return;
     try {
       await request(`/api/schedule/${item.scheduled_post_id}/retry`, { method: "POST" });
       setNotice(t("retryQueued"));
       await load();
-    } catch {
-      showFailure();
+    } catch (reason) {
+      showFailure(reason);
+    } finally {
+      endOperation();
     }
   }
 
   async function reconcile(item: HistoryItem, outcome: "published" | "not_published") {
     const postId = facebookPostId[item.scheduled_post_id] ?? "";
+    if (!beginOperation()) return;
     try {
       await request(`/api/schedule/${item.scheduled_post_id}/reconcile`, {
         method: "POST",
@@ -409,8 +439,10 @@ export default function PublishingWorkspace({
       setNotice(t("reconciliationSaved"));
       setReconcileConfirmation(false);
       await load();
-    } catch {
-      showFailure();
+    } catch (reason) {
+      showFailure(reason);
+    } finally {
+      endOperation();
     }
   }
 
@@ -425,7 +457,7 @@ export default function PublishingWorkspace({
     setCursor(addDays(cursor, delta));
   }
 
-  if (!ready) return <main className="p-8">{common("loading")}</main>;
+  if (!ready) return <FullPageLoading locale={locale} />;
   if (!token) return <AuthPanel locale={locale} onAuthenticated={setToken} />;
 
   if (mode === "history") {
@@ -442,14 +474,15 @@ export default function PublishingWorkspace({
               <input value={search} onChange={(event) => setSearch(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void load(); }} placeholder={t("searchHistory")} className="rounded-lg border bg-white px-3 py-2 text-sm" />
               <select value={historyStatus} onChange={(event) => setHistoryStatus(event.target.value)} className="rounded-lg border bg-white px-3 py-2 text-sm">
                 <option value="">{t("allStatuses")}</option>
-                {["PUBLISHING", "PUBLISHED", "FAILED", "CANCELLED", "UNKNOWN", "NEEDS_RECONCILIATION"].map((state) => <option key={state} value={state}>{t(`states.${state}`)}</option>)}
+                {["PUBLISHING", "PUBLISHED", "FAILED", "CANCELLED", "UNKNOWN", "NEEDS_RECONCILIATION", "MISSED"].map((state) => <option key={state} value={state}>{t(`states.${state}`)}</option>)}
               </select>
-              <button onClick={() => void load()} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white">{common("search")}</button>
+                <button onClick={() => void load()} disabled={busy} aria-busy={busy} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{common("search")}</button>
             </div>
           </header>
-          {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+          {error && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800"><span>{error}</span><button type="button" onClick={() => void load()} disabled={busy} aria-busy={busy} className="rounded border border-red-300 px-3 py-1.5 font-medium">{common("retry")}</button></div>}
           {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
           <div className="space-y-3">
+            {busy && !history.length && <section className="rounded-xl border bg-white p-4"><SectionLoading locale={locale} rows={5} /></section>}
             {history.map((item) => (
               <article key={item.attempt_id} className="rounded-xl border bg-white p-4 shadow-sm">
                 <div className="flex flex-wrap items-start justify-between gap-3">
@@ -472,17 +505,17 @@ export default function PublishingWorkspace({
                 {["UNKNOWN", "NEEDS_RECONCILIATION"].includes(item.status) && (
                   <div className="mt-4 flex flex-wrap items-center gap-3 border-t pt-3">
                     <input value={facebookPostId[item.scheduled_post_id] ?? ""} onChange={(event) => setFacebookPostId((current) => ({ ...current, [item.scheduled_post_id]: event.target.value }))} placeholder={t("facebookPostIdRequired")} className="rounded border px-3 py-2 text-sm" />
-                    <button onClick={() => void reconcile(item, "published")} disabled={!facebookPostId[item.scheduled_post_id]} className="rounded bg-emerald-700 px-3 py-2 text-sm text-white disabled:opacity-50">{t("confirmPublished")}</button>
+                    <button onClick={() => void reconcile(item, "published")} disabled={!facebookPostId[item.scheduled_post_id] || busy} aria-busy={busy} className="rounded bg-emerald-700 px-3 py-2 text-sm text-white disabled:opacity-50">{t("confirmPublished")}</button>
                     <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={reconcileConfirmation} onChange={(event) => setReconcileConfirmation(event.target.checked)} />{t("confirmNotPublished")}</label>
-                    <button onClick={() => void reconcile(item, "not_published")} disabled={!reconcileConfirmation} className="rounded border px-3 py-2 text-sm disabled:opacity-50">{t("reconcile")}</button>
+                    <button onClick={() => void reconcile(item, "not_published")} disabled={!reconcileConfirmation || busy} aria-busy={busy} className="rounded border px-3 py-2 text-sm disabled:opacity-50">{t("reconcile")}</button>
                   </div>
                 )}
                 {item.status === "FAILED" && (
-                  <div className="mt-3"><button onClick={() => void retry(item)} className="rounded border border-blue-700 px-3 py-2 text-sm font-medium text-blue-700">{t("retry")}</button></div>
+                  <div className="mt-3"><button disabled={busy} aria-busy={busy} onClick={() => void retry(item)} className="rounded border border-blue-700 px-3 py-2 text-sm font-medium text-blue-700 disabled:opacity-50">{t("retry")}</button></div>
                 )}
               </article>
             ))}
-            {!history.length && !busy && <p className="rounded-xl border border-dashed bg-white p-10 text-center text-sm text-slate-500">{t("historyEmpty")}</p>}
+            {!history.length && !busy && !error && <p className="rounded-xl border border-dashed bg-white p-10 text-center text-sm text-slate-500">{t("historyEmpty")}</p>}
           </div>
         </div>
       </main>
@@ -522,8 +555,8 @@ export default function PublishingWorkspace({
               </label>
               <label className="flex items-start gap-2 text-sm"><input type="checkbox" checked={overrideRules} onChange={(event) => setOverrideRules(event.target.checked)} />{t("overrideRules")}</label>
               <div className="flex flex-wrap gap-2">
-                <button disabled={!selectedPost || busy} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{t("schedule")}</button>
-                <button type="button" disabled={!selectedPost || busy} onClick={() => void scheduleSelected(true)} className="rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50">{t("publishNow")}</button>
+                <button disabled={!selectedPost || busy} aria-busy={busy} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{t("schedule")}</button>
+                <button type="button" disabled={!selectedPost || busy} aria-busy={busy} onClick={() => void scheduleSelected(true)} className="rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50">{t("publishNow")}</button>
               </div>
             </form>
 
@@ -576,8 +609,8 @@ export default function PublishingWorkspace({
                 </label>)}
               </fieldset>
               <div className="flex flex-wrap gap-2">
-                <button onClick={() => void saveSettings()} disabled={busy || user?.role !== "admin"} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{t("saveSettings")}</button>
-                <button onClick={() => void scheduleAutomatically()} disabled={busy || user?.role !== "admin" || !settings.auto_schedule_enabled || !autoSelectedPostIds.length} className="rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50">{t("runAutoSchedule")}</button>
+                <button onClick={() => void saveSettings()} disabled={busy || user?.role !== "admin"} aria-busy={busy} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{t("saveSettings")}</button>
+                <button onClick={() => void scheduleAutomatically()} disabled={busy || user?.role !== "admin" || !settings.auto_schedule_enabled || !autoSelectedPostIds.length} aria-busy={busy} className="rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50">{t("runAutoSchedule")}</button>
               </div>
             </section>
           </section>
@@ -595,7 +628,7 @@ export default function PublishingWorkspace({
               {(["day", "week", "month", "list"] as const).map((item) => <button key={item} onClick={() => setView(item)} className={`rounded px-3 py-1.5 text-sm ${view === item ? "bg-blue-700 text-white" : "text-slate-600"}`}>{t(item)}</button>)}
             </div>
           </div>
-          {view === "list" ? (
+          {busy && !schedules.length ? <div className="border-b p-4"><SectionLoading locale={locale} rows={5} /></div> : view === "list" ? (
             <div className="divide-y">
               {displayedSchedules.map((item) => <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-4">
                 <div><p className="max-w-3xl whitespace-pre-wrap text-sm">{item.post_caption}</p><p className="mt-1 text-xs text-slate-500">{item.page_name} · {formatDateTime(item.scheduled_at, locale, settings.timezone)}</p></div>

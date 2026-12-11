@@ -4,8 +4,9 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import Image from "next/image";
-import { ApiError, apiRequest, apiUpload, apiUrl } from "@/lib/api";
+import { ApiError, apiErrorMessage, apiFetch, apiRequest, apiUpload, authenticatedFetch, consumeSessionExpiredNotice, postLoginDestination } from "@/lib/api";
 import MediaImageEditor from "@/components/MediaImageEditor";
+import { FullPageLoading, SectionLoading } from "@/components/LoadingState";
 
 type ModuleKey = "brand" | "sources" | "content" | "media" | "editor" | "approvals";
 type BrandProfile = {
@@ -82,17 +83,32 @@ type PostAnalytics = {
 export function AuthPanel({ locale, onAuthenticated }: { locale: string; onAuthenticated: (token: string) => void }) {
   const t = useTranslations("common");
   const [registering, setRegistering] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [sessionExpired, setSessionExpired] = useState(false);
   const [error, setError] = useState("");
+  const submittingRef = useRef(false);
+
+  useEffect(() => {
+    const showSessionNotice = () => {
+      if (consumeSessionExpiredNotice()) setSessionExpired(true);
+    };
+    showSessionNotice();
+    window.addEventListener("content-hunter-session-expired", showSessionNotice);
+    return () => window.removeEventListener("content-hunter-session-expired", showSessionNotice);
+  }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setSubmitting(true);
     setError("");
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email"));
     const password = String(form.get("password"));
     try {
       if (registering) {
-        await fetch(apiUrl("/api/auth/register"), {
+        const registration = await apiFetch("/api/auth/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -103,11 +119,10 @@ export function AuthPanel({ locale, onAuthenticated }: { locale: string; onAuthe
             timezone: "Asia/Ho_Chi_Minh",
             admin_bootstrap_code: String(form.get("admin_bootstrap_code") ?? "") || undefined,
           }),
-        }).then(async (response) => {
-          if (!response.ok) throw new Error("register");
         });
+        if (!registration.ok) throw new Error("register");
       }
-      const response = await fetch(apiUrl("/api/auth/login"), {
+      const response = await apiFetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email, password }),
@@ -117,8 +132,14 @@ export function AuthPanel({ locale, onAuthenticated }: { locale: string; onAuthe
       localStorage.setItem("content-hunter-token", result.access_token);
       window.dispatchEvent(new Event("content-hunter-auth"));
       onAuthenticated(result.access_token);
-    } catch {
-      setError(t("serverError"));
+      window.location.replace(postLoginDestination(locale));
+    } catch (reason) {
+      setError(reason instanceof Error && reason.message !== "register" && reason.message !== "login"
+        ? reason.message
+        : t("serverError"));
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
   }
 
@@ -126,13 +147,14 @@ export function AuthPanel({ locale, onAuthenticated }: { locale: string; onAuthe
     <main className="grid min-h-screen place-items-center bg-[#f4f7fb] p-5">
       <form onSubmit={submit} className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-7 shadow-sm">
         <div><h1 className="text-xl font-bold text-slate-900">Content Hunter</h1><p className="mt-1 text-sm text-slate-500">{registering ? t("register") : t("login")}</p></div>
+        {sessionExpired && <p role="status" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{t("sessionExpired")}</p>}
         {registering && <label className="block text-sm">{t("fullName")}<input name="full_name" required className="mt-1 w-full rounded-lg border p-2.5" /></label>}
         {registering && <label className="block text-sm">{t("adminBootstrapCode")}<input name="admin_bootstrap_code" type="password" autoComplete="off" className="mt-1 w-full rounded-lg border p-2.5" /></label>}
         <label className="block text-sm">{t("email")}<input name="email" type="email" required autoComplete="email" className="mt-1 w-full rounded-lg border p-2.5" /></label>
         <label className="block text-sm">{t("password")}<input name="password" type="password" minLength={8} required autoComplete={registering ? "new-password" : "current-password"} className="mt-1 w-full rounded-lg border p-2.5" /></label>
         {error && <p role="alert" className="text-sm text-red-600">{error}</p>}
-        <button className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">{registering ? t("register") : t("login")}</button>
-        <button type="button" onClick={() => setRegistering(!registering)} className="w-full text-sm text-blue-700">{registering ? t("login") : t("register")}</button>
+        <button disabled={submitting} aria-busy={submitting} className="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-60">{submitting ? t("loading") : registering ? t("register") : t("login")}</button>
+        <button type="button" disabled={submitting} onClick={() => setRegistering(!registering)} className="w-full text-sm text-blue-700 disabled:opacity-50">{registering ? t("login") : t("register")}</button>
         {!registering && <a className="block w-full text-center text-sm text-slate-600 underline" href={`/${locale}/forgot-password`}>{locale === "vi" ? "Quên mật khẩu?" : "Forgot password?"}</a>}
       </form>
     </main>
@@ -147,7 +169,7 @@ function AuthenticatedImage({ token, path, alt }: { token: string; path: string;
     const controller = new AbortController();
     setSrc("");
     setFailed(false);
-    fetch(apiUrl(path), { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
+    authenticatedFetch(path, token, { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error("Image request failed");
         return response.blob();
@@ -174,7 +196,7 @@ function AuthenticatedVideo({ token, path }: { token: string; path: string }) {
     const controller = new AbortController();
     setSrc("");
     setFailed(false);
-    fetch(apiUrl(path), { headers: { Authorization: `Bearer ${token}` }, signal: controller.signal })
+    authenticatedFetch(path, token, { signal: controller.signal })
       .then((response) => { if (!response.ok) throw new Error("Video request failed"); return response.blob(); })
       .then((blob) => {
         if (!blob.type.startsWith("video/")) throw new Error("Response is not a video");
@@ -244,15 +266,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit) => {
     if (!token) throw new ApiError(401, "unauthorized", "Authentication required");
-    try {
-      return await apiRequest<T>(path, token, init);
-    } catch (reason) {
-      if (reason instanceof ApiError && reason.status === 401) {
-        localStorage.removeItem("content-hunter-token");
-        setToken(null);
-      }
-      throw reason;
-    }
+    return apiRequest<T>(path, token, init);
   }, [token]);
 
   const loadSources = useCallback(async () => {
@@ -340,8 +354,8 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
         const result = await request<Post[]>("/api/approvals");
         setPosts(result);
       }
-    } catch {
-      setError(t("common.serverError"));
+    } catch (reason) {
+      setError(apiErrorMessage(reason, t("common.serverError")));
     } finally {
       setBusy(false);
     }
@@ -389,7 +403,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
       await refresh();
       return true;
     } catch (reason) {
-      setError(reason instanceof ApiError && reason.code === "duplicate_media" ? t("workspace.media.duplicate") : t("common.serverError"));
+      setError(reason instanceof ApiError && reason.code === "duplicate_media" ? t("workspace.media.duplicate") : apiErrorMessage(reason, t("common.serverError")));
       return false;
     } finally {
       setBusy(false);
@@ -456,7 +470,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
         reason instanceof ApiError && reason.code === "duplicate_media" ? t("workspace.media.duplicate") :
           reason instanceof ApiError && reason.status === 503
             ? (locale === "vi" ? "Chưa cấu hình kho lưu trữ media bền vững trên máy chủ." : "Persistent media storage is not configured on the server.")
-            : t("common.serverError"));
+            : apiErrorMessage(reason, t("common.serverError")));
     } finally {
       setBusy(false);
     }
@@ -503,15 +517,11 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
           });
           uploaded += 1;
         } catch (reason) {
-          if (reason instanceof ApiError && reason.status === 401) {
-            localStorage.removeItem("content-hunter-token");
-            setToken(null);
-          }
           if (reason instanceof ApiError && reason.code === "duplicate_media") failed.push(`${file.name}: ${t("workspace.media.duplicate")}`);
           else if (reason instanceof ApiError && reason.status === 415) failed.push(`${file.name}: ${t("workspace.media.invalidMedia")}`);
           else if (reason instanceof ApiError && reason.status === 413) failed.push(`${file.name}: ${locale === "vi" ? "Tệp vượt quá giới hạn 10 MB." : "File exceeds the 10 MB upload limit."}`);
           else if (reason instanceof ApiError && reason.status === 503) failed.push(`${file.name}: ${locale === "vi" ? "Chưa cấu hình kho lưu trữ media bền vững trên máy chủ." : "Persistent media storage is not configured on the server."}`);
-          else failed.push(`${file.name}: ${locale === "vi" ? "Tải lên thất bại" : "Upload failed"}`);
+          else failed.push(`${file.name}: ${apiErrorMessage(reason, locale === "vi" ? "Tải lên thất bại" : "Upload failed")}`);
         }
       }
       if (uploaded) {
@@ -520,8 +530,8 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
         await loadMedia(1, mediaSearch);
       }
       if (failed.length) setError(failed.join("\n"));
-    } catch {
-      setError(t("common.serverError"));
+    } catch (reason) {
+      setError(apiErrorMessage(reason, t("common.serverError")));
     } finally {
       setBusy(false);
       setUploadProgress("");
@@ -545,7 +555,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
         ? t("workspace.media.duplicate")
         : reason instanceof ApiError && reason.status === 503
           ? (locale === "vi" ? "Chưa cấu hình kho lưu trữ media bền vững trên máy chủ." : "Persistent media storage is not configured on the server.")
-          : t("common.serverError"));
+          : apiErrorMessage(reason, t("common.serverError")));
       throw reason;
     } finally {
       setBusy(false);
@@ -569,8 +579,8 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
       setRenamingMedia(null);
       setNotice(locale === "vi" ? "Đã đổi tên tệp." : "File renamed.");
       await loadMedia(mediaPage, mediaSearch);
-    } catch {
-      setError(t("common.serverError"));
+    } catch (reason) {
+      setError(apiErrorMessage(reason, t("common.serverError")));
     } finally {
       setBusy(false);
     }
@@ -618,7 +628,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
             conflicted.current = true;
             setError(t("workspace.editor.conflict"));
           } else {
-            setError(t("common.serverError"));
+            setError(apiErrorMessage(reason, t("common.serverError")));
           }
         }
       }
@@ -656,8 +666,8 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
       });
       setBrandProfile(saved);
       setNotice(locale === "vi" ? "Đã lưu hồ sơ thương hiệu." : "Brand Profile saved.");
-    } catch {
-      setError(t("common.serverError"));
+    } catch (reason) {
+      setError(apiErrorMessage(reason, t("common.serverError")));
     } finally {
       setBusy(false);
     }
@@ -667,7 +677,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
     return t(`workspace.${moduleKey}.title`);
   }
 
-  if (!ready) return <main className="p-8 text-sm text-slate-500">{t("common.loading")}</main>;
+  if (!ready) return <FullPageLoading locale={locale} />;
   if (!token) return <AuthPanel locale={locale} onAuthenticated={setToken} />;
 
   return (
@@ -676,19 +686,21 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
         <div><div className="mb-2 flex flex-wrap gap-2"><Link href={`/${locale}/dashboard`} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">← {locale === "vi" ? "Quay lại" : "Back"}</Link><Link href={`/${locale}/dashboard`} className="rounded-lg bg-blue-50 px-3 py-2 text-sm font-semibold text-blue-700 hover:bg-blue-100">⌂ {locale === "vi" ? "Trang chủ" : "Home"}</Link></div><h1 className="text-xl font-bold text-slate-900">{title()}</h1></div>
         <div className="flex items-center gap-2">
           <Link href={`/${locale === "vi" ? "en" : "vi"}/${moduleKey}`} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{locale.toUpperCase()}</Link>
-          <button onClick={() => { localStorage.removeItem("content-hunter-token"); setToken(null); }} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{t("common.logout")}</button>
+          <button onClick={() => { localStorage.removeItem("content-hunter-token"); setToken(null); window.dispatchEvent(new Event("content-hunter-auth")); }} className="rounded-lg border border-slate-200 px-3 py-2 text-sm">{t("common.logout")}</button>
         </div>
       </header>
       <div className="mx-auto max-w-7xl space-y-5 p-4 md:p-7">
-        {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
+        {error && <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-700"><span>{error}</span><button type="button" disabled={busy} aria-busy={busy} onClick={() => void refresh()} className="rounded border border-red-300 px-3 py-1.5 font-medium">{t("common.retry")}</button></div>}
         {notice && <p role="status" className="rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700">{notice}</p>}
-        {busy && <p aria-live="polite" className="text-xs text-slate-500">{t("common.loading")}</p>}
+        {busy && <p aria-live="polite" className="flex items-center gap-2 text-xs text-slate-500"><span className="ch-spinner h-3.5 w-3.5 rounded-full border-2 border-slate-400 border-r-transparent" />{t("common.loadingData")}</p>}
 
         {moduleKey === "brand" && <BrandProfilePanel profile={brandProfile} ready={brandReady} busy={busy} locale={locale} onSave={saveBrandProfile} />}
 
         {moduleKey === "sources" && (
           <SourcesPanel
             sources={sources}
+            loading={busy && !sources.length}
+            busy={busy}
             locale={locale}
             onSubmit={submitSource}
             onAction={action}
@@ -723,9 +735,9 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <button onClick={() => setView("grid")} className={`rounded border px-3 py-1.5 text-xs ${view === "grid" ? "bg-blue-50 text-blue-700" : ""}`}>{t("workspace.content.grid")}</button>
                 <button onClick={() => setView("list")} className={`rounded border px-3 py-1.5 text-xs ${view === "list" ? "bg-blue-50 text-blue-700" : ""}`}>{t("workspace.content.list")}</button>
-                <button onClick={() => void action("/api/posts/bulk", "POST", { post_ids: selected, action: "archive" }, t("common.success"))} disabled={!selected.length} className="rounded border px-3 py-1.5 text-xs disabled:opacity-40">{t("workspace.content.archive")} ({selected.length})</button>
-                <button onClick={() => void action("/api/posts/bulk", "POST", { post_ids: selected, action: "submit_review" }, t("common.success"))} disabled={!selected.length} className="rounded border px-3 py-1.5 text-xs disabled:opacity-40">{t("workspace.content.submitReview")}</button>
-                <button onClick={() => window.confirm(t("common.confirm")) && void action("/api/posts/bulk", "POST", { post_ids: selected, action: "delete" }, t("common.success"))} disabled={!selected.length} className="rounded border px-3 py-1.5 text-xs disabled:opacity-40">{t("workspace.content.delete")}</button>
+                <button onClick={() => void action("/api/posts/bulk", "POST", { post_ids: selected, action: "archive" }, t("common.success"))} disabled={!selected.length || busy} aria-busy={busy} className="rounded border px-3 py-1.5 text-xs disabled:opacity-40">{t("workspace.content.archive")} ({selected.length})</button>
+                <button onClick={() => void action("/api/posts/bulk", "POST", { post_ids: selected, action: "submit_review" }, t("common.success"))} disabled={!selected.length || busy} aria-busy={busy} className="rounded border px-3 py-1.5 text-xs disabled:opacity-40">{t("workspace.content.submitReview")}</button>
+                <button onClick={() => window.confirm(t("common.confirm")) && void action("/api/posts/bulk", "POST", { post_ids: selected, action: "delete" }, t("common.success"))} disabled={!selected.length || busy} aria-busy={busy} className="rounded border px-3 py-1.5 text-xs disabled:opacity-40">{t("workspace.content.delete")}</button>
               </div>
             </section>
             <details className="rounded-xl border border-slate-200 bg-white p-4">
@@ -742,10 +754,10 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
                   <input name="import_permission_note" placeholder={t("workspace.media.permissionNote")} className="rounded-lg border p-2.5 text-sm" />
                   <label className="flex items-center gap-2 text-sm"><input name="confirm_import_rights" type="checkbox" />{t("workspace.media.rights")}</label>
                 </div>
-                <button disabled={busy} className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 md:col-span-2">{t("workspace.content.createPost")}</button>
+                <button disabled={busy} aria-busy={busy} className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 md:col-span-2">{t("workspace.content.createPost")}</button>
               </form>
             </details>
-            {posts.length ? <div className={view === "grid" ? "grid gap-4 md:grid-cols-2 xl:grid-cols-3" : "space-y-3"}>
+            {busy && !posts.length ? <SectionLoading locale={locale} rows={5} /> : posts.length ? <div className={view === "grid" ? "grid gap-4 md:grid-cols-2 xl:grid-cols-3" : "space-y-3"}>
               {posts.map((post) => <PostCard key={post.id} post={post} selected={selected.includes(post.id)} onSelect={() => setSelected((items) => items.includes(post.id) ? items.filter((id) => id !== post.id) : [...items, post.id])} locale={locale} t={t} />)}
             </div> : <EmptyState text={t("workspace.content.noContent")} />}
             <Pagination page={page} pages={pages} onPage={(value) => void loadPosts(value)} t={t} />
@@ -768,7 +780,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
                 <input name="usage_permissions" required placeholder={t("workspace.media.permissionNote")} className="rounded-lg border p-2.5" />
                 <label className="flex items-center gap-2 text-sm md:col-span-2"><input name="confirm_rights" type="checkbox" required />{t("workspace.media.rights")}</label>
                 {uploadProgress && <p role="status" className="text-sm text-blue-700 md:col-span-2">{uploadProgress}</p>}
-                <button disabled={busy} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 md:col-span-2">{busy ? t("common.loading") : t("workspace.media.upload")}</button>
+                <button disabled={busy} aria-busy={busy} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50 md:col-span-2">{busy ? t("common.loading") : t("workspace.media.upload")}</button>
               </form>
             </section>
             <section className="flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-3">
@@ -779,7 +791,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
                 <button type="button" aria-pressed={view === "grid"} onClick={() => setView("grid")} className={`rounded px-2 py-1 text-xs ${view === "grid" ? "bg-slate-900 text-white" : ""}`}>{locale === "vi" ? "Lưới" : "Grid"}</button>
                 <button type="button" aria-pressed={view === "list"} onClick={() => setView("list")} className={`rounded px-2 py-1 text-xs ${view === "list" ? "bg-slate-900 text-white" : ""}`}>{locale === "vi" ? "Danh sách" : "List"}</button>
               </div>
-              <button disabled={!mediaSelection.length || busy} onClick={async () => {
+              <button disabled={!mediaSelection.length || busy} aria-busy={busy} onClick={async () => {
                 const removable = media.filter((asset) => mediaSelection.includes(asset.id) && !asset.post_id);
                 if (!removable.length || !window.confirm(t("common.confirm"))) return;
                 setBusy(true);
@@ -788,11 +800,11 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
                   setMediaSelection([]);
                   setNotice(locale === "vi" ? `Đã xóa ${removable.length} tệp.` : `Deleted ${removable.length} files.`);
                   await loadMedia(mediaPage, mediaSearch);
-                } catch { setError(t("common.serverError")); await loadMedia(); }
+                } catch (reason) { setError(apiErrorMessage(reason, t("common.serverError"))); await loadMedia(); }
                 finally { setBusy(false); }
               }} className="rounded border px-3 py-2 text-xs text-red-700 disabled:opacity-40">{locale === "vi" ? "Xóa mục đã chọn" : "Delete selected"} ({mediaSelection.length})</button>
             </section>
-            {visibleMedia.length ? <div className={view === "grid" ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" : "space-y-3"}>
+            {busy && !visibleMedia.length ? <SectionLoading locale={locale} rows={5} /> : visibleMedia.length ? <div className={view === "grid" ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" : "space-y-3"}>
               {visibleMedia.map((asset) => <article key={asset.id} className={`overflow-hidden rounded-xl border border-slate-200 bg-white ${view === "list" ? "flex flex-col sm:flex-row" : ""}`}>
                 <div className={`relative ${view === "grid" ? "aspect-square" : "h-48 sm:h-36 sm:w-56 sm:shrink-0"}`}><label className="absolute left-2 top-2 z-10 rounded bg-white/90 p-1"><input type="checkbox" checked={mediaSelection.includes(asset.id)} onChange={() => setMediaSelection((current) => current.includes(asset.id) ? current.filter((id) => id !== asset.id) : [...current, asset.id])} aria-label={`${locale === "vi" ? "Chọn" : "Select"} ${asset.file_name}`} /></label>{asset.mime_type.startsWith("video/") ? <VideoMediaTile asset={asset} onOpen={() => setPreviewMedia(asset)} locale={locale} /> : <button type="button" onClick={() => setPreviewMedia(asset)} className="absolute inset-0 h-full w-full"><AuthenticatedImage token={token} path={asset.thumbnail_url} alt={asset.file_name} /></button>}</div>
                 <div className={`min-w-0 space-y-2 p-3 ${view === "list" ? "flex-1" : ""}`}><div><p className="truncate text-sm font-medium">{asset.file_name}</p><p className="text-xs text-slate-500">{asset.width && asset.height ? `${asset.width} × ${asset.height} · ` : ""}{(asset.size_bytes / 1024 / 1024).toFixed(2)} MB · {new Date(asset.created_at).toLocaleDateString(locale)}</p></div><p className="line-clamp-2 text-xs text-slate-500">{asset.usage_permissions}</p>
@@ -801,7 +813,7 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
                     <button type="button" onClick={() => setRightsMedia(asset)} className="rounded border px-2 py-1 text-xs">{locale === "vi" ? "Cập nhật quyền" : "Update rights"}</button>
                     {!asset.mime_type.startsWith("video/") && <button type="button" onClick={() => setEditingMedia(asset)} className="rounded border px-2 py-1 text-xs">{locale === "vi" ? "Chỉnh ảnh" : "Edit image"}</button>}
                     <button type="button" onClick={() => { setRenamingMedia(asset); setRenameValue(asset.file_name); setError(""); }} className="rounded border px-2 py-1 text-xs">{locale === "vi" ? "Đổi tên" : "Rename"}</button>
-                    <button type="button" disabled={Boolean(asset.post_id)} onClick={() => window.confirm(t("common.confirm")) && void action(`/api/media/${asset.id}`, "DELETE")} className="rounded border px-2 py-1 text-xs disabled:opacity-40">{t("workspace.media.delete")}</button>
+                    <button type="button" disabled={Boolean(asset.post_id) || busy} aria-busy={busy} onClick={() => window.confirm(t("common.confirm")) && void action(`/api/media/${asset.id}`, "DELETE")} className="rounded border px-2 py-1 text-xs disabled:opacity-40">{t("workspace.media.delete")}</button>
                   </div>
                 </div>
               </article>)}
@@ -816,14 +828,14 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
                 await request(`/api/media/${rightsMedia.id}`, { method: "PATCH", body: JSON.stringify(payload) });
                 setRightsMedia(null); setNotice(locale === "vi" ? "Đã cập nhật thông tin quyền ảnh." : "Image rights updated.");
                 await loadMedia(mediaPage, mediaSearch);
-              } catch { setError(t("common.serverError")); }
+              } catch (reason) { setError(apiErrorMessage(reason, t("common.serverError"))); }
               finally { setBusy(false); }
             }} />}
           </>
         )}
 
         {moduleKey === "editor" && (
-          <EditorPanel
+          busy && !posts.length ? <SectionLoading locale={locale} rows={5} /> : <EditorPanel
             posts={posts}
             media={media}
             token={token}
@@ -849,20 +861,20 @@ export default function ManagementWorkspace({ locale, moduleKey, initialPostId, 
         )}
 
         {moduleKey === "approvals" && (
-          posts.length ? <div className="space-y-4">{posts.map((post) => <article key={post.id} className="rounded-xl border border-slate-200 bg-white p-5">
+          busy && !posts.length ? <SectionLoading locale={locale} rows={5} /> : posts.length ? <div className="space-y-4">{posts.map((post) => <article key={post.id} className="rounded-xl border border-slate-200 bg-white p-5">
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><strong>{post.source_name}</strong><span className="text-xs text-slate-500">{new Date(post.collected_at).toLocaleString(locale)}</span></div>
             <p className="whitespace-pre-wrap text-sm text-slate-700">{post.edited_content ?? post.original_content}</p>
             <p className="mt-3 text-xs text-slate-500">{t("workspace.editor.original")}: {post.original_content}</p>
             <textarea value={approvalNotes[post.id] ?? ""} onChange={(event) => setApprovalNotes((items) => ({ ...items, [post.id]: event.target.value }))} placeholder={t("workspace.approvals.note")} className="mt-4 w-full rounded-lg border p-2.5 text-sm" />
             <div className="mt-3 flex flex-wrap gap-2">
-              <button onClick={() => void approval(post, "approve")} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white">{t("workspace.approvals.approve")}</button>
-              <button onClick={() => void approval(post, "reject")} className="rounded-lg bg-red-600 px-3 py-2 text-sm text-white">{t("workspace.approvals.reject")}</button>
-              <button onClick={() => void approval(post, "return")} className="rounded-lg border px-3 py-2 text-sm">{t("workspace.approvals.return")}</button>
+              <button disabled={busy} aria-busy={busy} onClick={() => void approval(post, "approve")} className="rounded-lg bg-emerald-600 px-3 py-2 text-sm text-white disabled:opacity-50">{t("workspace.approvals.approve")}</button>
+              <button disabled={busy} aria-busy={busy} onClick={() => void approval(post, "reject")} className="rounded-lg bg-red-600 px-3 py-2 text-sm text-white disabled:opacity-50">{t("workspace.approvals.reject")}</button>
+              <button disabled={busy} aria-busy={busy} onClick={() => void approval(post, "return")} className="rounded-lg border px-3 py-2 text-sm disabled:opacity-50">{t("workspace.approvals.return")}</button>
               <button onClick={async () => {
                 try {
                   const history = await request<Array<{ decision: string; note: string | null; user_name: string; created_at: string }>>(`/api/approvals/${post.id}/history`);
                   setApprovalHistory((items) => ({ ...items, [post.id]: history }));
-                } catch { setError(t("common.serverError")); }
+                } catch (reason) { setError(apiErrorMessage(reason, t("common.serverError"))); }
               }} className="rounded-lg border px-3 py-2 text-sm">{t("workspace.approvals.history")}</button>
             </div>
             {(approvalHistory[post.id] ?? []).map((entry, index) => <p key={`${entry.created_at}-${index}`} className="mt-2 text-xs text-slate-500">{entry.user_name} · {entry.decision} · {new Date(entry.created_at).toLocaleString(locale)} {entry.note}</p>)}
@@ -894,7 +906,7 @@ function RightsEditor({ asset, locale, busy, onClose, onSave }: {
       <label className="block text-sm">{vi ? "Liên kết bằng chứng (HTTPS)" : "Evidence link (HTTPS)"}<input name="rights_evidence_url" type="url" defaultValue={asset.rights_evidence_url ?? ""} className="mt-1 w-full rounded-lg border p-2.5" /></label>
       <label className="block text-sm">{vi ? "Ghi chú quyền sử dụng" : "Rights notes"}<textarea name="usage_permissions" required defaultValue={asset.usage_permissions} maxLength={2000} className="mt-1 min-h-20 w-full rounded-lg border p-2.5" /></label>
       {status === "PERMITTED" && <label className="flex items-start gap-2 text-sm"><input type="checkbox" required checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} className="mt-1" />{vi ? "Tôi xác nhận căn cứ và thông tin quyền sử dụng này là chính xác." : "I confirm this rights basis and usage information is accurate."}</label>}
-      <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded border px-3 py-2 text-sm">{vi ? "Hủy" : "Cancel"}</button><button disabled={busy} className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{vi ? "Lưu quyền ảnh" : "Save rights"}</button></div>
+      <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className="rounded border px-3 py-2 text-sm">{vi ? "Hủy" : "Cancel"}</button><button disabled={busy} aria-busy={busy} className="rounded bg-blue-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{vi ? "Lưu quyền ảnh" : "Save rights"}</button></div>
     </form>
   </div>;
 }
@@ -928,7 +940,7 @@ function BrandProfilePanel({ profile, ready, busy, locale, onSave }: {
     });
   }} className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
     <p className="text-sm text-slate-600">{vi ? "AI chỉ được dùng dữ kiện đã xác minh trong hồ sơ. Thông tin còn thiếu phải được đánh dấu để bạn xác nhận." : "AI uses verified facts from this profile. Missing details must be flagged for your confirmation."}</p>
-    {!ready ? <p className="text-sm text-slate-500">{vi ? "Đang tải…" : "Loading…"}</p> : <>
+    {!ready ? <SectionLoading locale={locale} rows={5} /> : <>
       <label className="block text-sm font-medium">{vi ? "Tên thương hiệu" : "Brand name"}<input name="brand_name" required maxLength={255} defaultValue={current.brand_name} className="mt-1 w-full rounded-lg border p-2.5" /></label>
       <div className="grid gap-3 md:grid-cols-2">
         <Field label={vi ? "Mô tả doanh nghiệp" : "Business description"} name="business_description" value={current.business_description} />
@@ -946,7 +958,7 @@ function BrandProfilePanel({ profile, ready, busy, locale, onSave }: {
         <label className="block text-sm font-medium">{vi ? "Thông tin liên hệ (JSON)" : "Contact information (JSON)"}<textarea name="contact_info" defaultValue={JSON.stringify(current.contact_info, null, 2)} onChange={(event) => event.currentTarget.setCustomValidity("")} className="mt-1 min-h-28 w-full rounded-lg border p-2.5 font-mono text-xs" /></label>
         <label className="block text-sm font-medium">{vi ? "Ngôn ngữ" : "Language"}<select name="language" defaultValue={current.language} className="mt-1 w-full rounded-lg border p-2.5"><option value="vi">Tiếng Việt</option><option value="en">English</option></select></label>
       </div>
-      <button disabled={busy} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{vi ? "Lưu hồ sơ thương hiệu" : "Save Brand Profile"}</button>
+      <button disabled={busy} aria-busy={busy} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{vi ? "Lưu hồ sơ thương hiệu" : "Save Brand Profile"}</button>
     </>}
   </form>;
 }
@@ -997,8 +1009,10 @@ function PostCard({ post, selected, onSelect, locale, t }: { post: Post; selecte
   </article>;
 }
 
-function SourcesPanel({ sources, locale, onSubmit, onAction, t }: {
+function SourcesPanel({ sources, loading, busy, locale, onSubmit, onAction, t }: {
   sources: Source[];
+  loading: boolean;
+  busy: boolean;
   locale: string;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onAction: (path: string, method?: string, body?: unknown, message?: string) => Promise<boolean>;
@@ -1030,11 +1044,11 @@ function SourcesPanel({ sources, locale, onSubmit, onAction, t }: {
       <input key={editSource?.id ?? "new-frequency"} name="frequency" type="number" min="30" max="1440" defaultValue={editSource?.collection_frequency_minutes ?? 60} aria-label={w("frequency")} className="rounded-lg border p-2.5 text-sm" />
       <input key={editSource?.id ?? "new-keywords"} name="keywords" defaultValue={editSource?.keywords.join(", ") ?? ""} placeholder={w("keywords")} className="rounded-lg border p-2.5 text-sm" />
       <div className="flex gap-2">
-        <button className="flex-1 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">{editSource ? w("edit") : w("create")}</button>
+        <button disabled={busy} aria-busy={busy} className="flex-1 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{editSource ? w("edit") : w("create")}</button>
         {editSource && <button type="button" onClick={() => setEditSource(null)} className="rounded-lg border px-3">{t("common.cancel")}</button>}
       </div>
     </form>
-    {sources.length ? <div className="space-y-3">{sources.map((source) => <article key={source.id} className="rounded-xl border border-slate-200 bg-white p-4">
+    {loading ? <SectionLoading locale={locale} rows={4} /> : sources.length ? <div className="space-y-3">{sources.map((source) => <article key={source.id} className="rounded-xl border border-slate-200 bg-white p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2"><h2 className="font-semibold">{source.name}</h2><span className={`rounded-full px-2 py-1 text-xs ${source.status === "CONNECTED" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{w(accessKey(source.status))}</span></div>
@@ -1045,9 +1059,9 @@ function SourcesPanel({ sources, locale, onSubmit, onAction, t }: {
         </div>
         <div className="flex flex-wrap gap-2">
           <button onClick={() => setEditSource(source)} className="rounded border px-3 py-1.5 text-xs">{w("edit")}</button>
-          <button onClick={() => void onAction(`/api/sources/${source.id}`, "PATCH", { enabled: !source.enabled })} className="rounded border px-3 py-1.5 text-xs">{source.enabled ? w("disable") : w("enable")}</button>
-          <button onClick={() => void onAction(`/api/sources/${source.id}/scan`, "POST")} className="rounded border px-3 py-1.5 text-xs">{w("scan")}</button>
-          <button onClick={() => window.confirm(t("common.confirm")) && void onAction(`/api/sources/${source.id}`, "DELETE")} className="rounded border px-3 py-1.5 text-xs text-red-600">{w("delete")}</button>
+          <button disabled={busy} aria-busy={busy} onClick={() => void onAction(`/api/sources/${source.id}`, "PATCH", { enabled: !source.enabled })} className="rounded border px-3 py-1.5 text-xs disabled:opacity-50">{source.enabled ? w("disable") : w("enable")}</button>
+          <button disabled={busy} aria-busy={busy} onClick={() => void onAction(`/api/sources/${source.id}/scan`, "POST")} className="rounded border px-3 py-1.5 text-xs disabled:opacity-50">{w("scan")}</button>
+          <button disabled={busy} aria-busy={busy} onClick={() => window.confirm(t("common.confirm")) && void onAction(`/api/sources/${source.id}`, "DELETE")} className="rounded border px-3 py-1.5 text-xs text-red-600 disabled:opacity-50">{w("delete")}</button>
           <Link href={`/${locale}/sources/${source.id}`} className="rounded border px-3 py-1.5 text-xs">{w("detail")}</Link>
         </div>
       </div>
@@ -1074,6 +1088,9 @@ function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelec
   const [confirmExternal, setConfirmExternal] = useState(false);
   const [rewrite, setRewrite] = useState<RewriteDraft | null>(null);
   const [rewriteBusy, setRewriteBusy] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
+  const [submittingReview, setSubmittingReview] = useState(false);
+  const editorActionLock = useRef(false);
   const [rewriteError, setRewriteError] = useState("");
   if (!selectedPost) return <section className="rounded-xl border border-slate-200 bg-white p-5">
     <label className="block text-sm font-medium">{w("choosePost")}<select onChange={(event) => {
@@ -1092,6 +1109,22 @@ function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelec
     onDirty();
   }
 
+  async function saveDraft() {
+    if (editorActionLock.current) return;
+    editorActionLock.current = true;
+    setSavingDraft(true);
+    try { await onSave(); }
+    finally { editorActionLock.current = false; setSavingDraft(false); }
+  }
+
+  async function submitForReview() {
+    if (editorActionLock.current) return;
+    editorActionLock.current = true;
+    setSubmittingReview(true);
+    try { await onSubmitReview(); }
+    finally { editorActionLock.current = false; setSubmittingReview(false); }
+  }
+
   return <div className="grid items-start gap-5 lg:grid-cols-2">
     <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5">
       <div className="flex items-center justify-between"><h2 className="font-semibold">{w("original")}</h2><select value={selectedPost.id} onChange={(event) => {
@@ -1107,7 +1140,7 @@ function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelec
       <div className="space-y-2 rounded-lg border border-blue-100 bg-blue-50/60 p-3">
         <label className="block text-sm font-medium">{w("rewriteGoal")}<input value={goal} onChange={(event) => setGoal(event.target.value)} maxLength={500} className="mt-1 w-full rounded-lg border p-2.5" /></label>
         <label className="flex items-start gap-2 text-xs text-slate-700"><input type="checkbox" checked={confirmExternal} onChange={(event) => setConfirmExternal(event.target.checked)} className="mt-0.5" />{w("rewriteConsent")}</label>
-        <button type="button" disabled={rewriteBusy || !goal.trim() || !confirmExternal} onClick={async () => {
+        <button type="button" disabled={rewriteBusy || !goal.trim() || !confirmExternal} aria-busy={rewriteBusy} onClick={async () => {
           setRewriteBusy(true); setRewriteError(""); setRewrite(null);
           try { setRewrite(await onRewrite(selectedPost.id, goal, confirmExternal)); }
           catch { setRewriteError(w("rewriteUnavailable")); }
@@ -1150,9 +1183,9 @@ function EditorPanel({ posts, media, token, selectedPost, selectedMedia, onSelec
       </div>
       {preview && <div className="rounded-lg border bg-slate-50 p-3 text-sm"><p className="whitespace-pre-wrap">{(document.querySelector<HTMLTextAreaElement>("[name='edited_content']")?.value ?? selectedPost.original_content)}</p><p className="mt-2 text-blue-700">{document.querySelector<HTMLInputElement>("[name='hashtags']")?.value}</p></div>}
       <div className="flex flex-wrap gap-2">
-        <button onClick={onSave} className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white">{w("saveDraft")}</button>
+        <button disabled={savingDraft || submittingReview} aria-busy={savingDraft} onClick={() => void saveDraft()} className="rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{savingDraft ? w("saving") : w("saveDraft")}</button>
         <button onClick={() => setPreview(!preview)} className="rounded-lg border px-4 py-2.5 text-sm">{w("preview")}</button>
-        <button onClick={onSubmitReview} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white">{w("submitReview")}</button>
+        <button disabled={savingDraft || submittingReview} aria-busy={submittingReview} onClick={() => void submitForReview()} className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{submittingReview ? w("submittingReview") : w("submitReview")}</button>
       </div>
     </section>
   </div>;

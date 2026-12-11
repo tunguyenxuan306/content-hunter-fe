@@ -4,8 +4,9 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import Link from "next/link";
 import Image from "next/image";
-import { ApiError, apiRequest } from "@/lib/api";
+import { ApiError, apiErrorMessage, apiRequest } from "@/lib/api";
 import { AuthPanel } from "./ManagementWorkspace";
+import { FullPageLoading, SectionLoading } from "@/components/LoadingState";
 
 type FacebookPage = {
   id: string;
@@ -43,15 +44,7 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
 
   const request = useCallback(async <T,>(path: string, init?: RequestInit, options?: { useFrontendProxy?: boolean }) => {
     if (!token) throw new ApiError(401, "unauthorized", "Authentication required");
-    try {
-      return await apiRequest<T>(path, token, init, options);
-    } catch (reason) {
-      if (reason instanceof ApiError && reason.status === 401) {
-        localStorage.removeItem("content-hunter-token");
-        setToken(null);
-      }
-      throw reason;
-    }
+    return apiRequest<T>(path, token, init, options);
   }, [token]);
 
   const load = useCallback(async () => {
@@ -67,7 +60,7 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
       setStatus(result);
       setSelectedId(result.selected_page_id ?? "");
     } catch (reason) {
-      setError(reason instanceof ApiError && reason.status === 403 ? t("notAdmin") : common("serverError"));
+      setError(reason instanceof ApiError && reason.status === 403 ? t("notAdmin") : apiErrorMessage(reason, common("serverError")));
     } finally {
       setBusy(false);
     }
@@ -96,9 +89,9 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
         method: "POST",
       }, { useFrontendProxy: true });
       window.location.assign(result.authorization_url);
-    } catch {
+    } catch (reason) {
       setBusy(false);
-      setError(t("oauthError"));
+      setError(apiErrorMessage(reason, t("oauthError")));
     }
   }
 
@@ -108,8 +101,8 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
       await request("/api/facebook/connection/check", { method: "POST" });
       setNotice(t("connected"));
       await load();
-    } catch {
-      setError(t("oauthError"));
+    } catch (reason) {
+      setError(apiErrorMessage(reason, t("oauthError")));
     } finally {
       setBusy(false);
     }
@@ -125,8 +118,8 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
       });
       setNotice(t("selectSaved"));
       await load();
-    } catch {
-      setError(t("missingPermissions"));
+    } catch (reason) {
+      setError(apiErrorMessage(reason, t("missingPermissions")));
     } finally {
       setBusy(false);
     }
@@ -139,14 +132,14 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
       await request("/api/facebook/connection", { method: "DELETE" });
       setNotice(t("disconnected"));
       await load();
-    } catch {
-      setError(common("serverError"));
+    } catch (reason) {
+      setError(apiErrorMessage(reason, common("serverError")));
     } finally {
       setBusy(false);
     }
   }
 
-  if (!ready) return <main className="p-8">{common("loading")}</main>;
+  if (!ready) return <FullPageLoading locale={locale} />;
   if (!token) return <AuthPanel locale={locale} onAuthenticated={setToken} />;
 
   return (
@@ -160,10 +153,10 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
           <h1 className="text-2xl font-bold text-slate-900">{t("title")}</h1>
           <p className="mt-1 text-sm text-slate-600">{t("description")}</p>
         </header>
-        {error && <p role="alert" className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+        {error && <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-red-50 p-3 text-sm text-red-800"><span>{error}</span><button type="button" onClick={() => void load()} disabled={busy} aria-busy={busy} className="rounded border border-red-300 px-3 py-1.5 font-medium">{common("retry")}</button></div>}
         {notice && <p role="status" className="mb-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</p>}
         {oauthNotice && <p role="status" className="mb-4 rounded-lg bg-blue-50 p-3 text-sm text-blue-900">{oauthNotice}</p>}
-        {!isAdmin ? (
+        {busy && !status ? <section className="rounded-xl border bg-white p-5"><SectionLoading locale={locale} rows={4} /></section> : !isAdmin ? (
           <section className="rounded-xl border bg-white p-6 text-sm text-slate-700">{t("notAdmin")}</section>
         ) : status && (
           <div className="space-y-5">
@@ -176,9 +169,9 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
                   {status.expires_at && <p className="mt-1 text-xs text-slate-500">{t("tokenExpires")}: {new Date(status.expires_at).toLocaleString(locale)}</p>}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {!status.connected && <button onClick={() => void connect()} disabled={busy || !status.configured} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("connecting") : t("connect")}</button>}
-                  {status.connected && <button onClick={() => void checkConnection()} disabled={busy} className="rounded-lg border px-4 py-2 text-sm font-semibold">{t("check")}</button>}
-                  {status.connected && <button onClick={() => void disconnect()} disabled={busy} className="rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700">{t("disconnect")}</button>}
+                  {!status.connected && <button onClick={() => void connect()} disabled={busy || !status.configured} aria-busy={busy} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{busy ? t("connecting") : t("connect")}</button>}
+                  {status.connected && <button onClick={() => void checkConnection()} disabled={busy} aria-busy={busy} className="rounded-lg border px-4 py-2 text-sm font-semibold">{t("check")}</button>}
+                  {status.connected && <button onClick={() => void disconnect()} disabled={busy} aria-busy={busy} className="rounded-lg border border-red-300 px-4 py-2 text-sm font-semibold text-red-700">{t("disconnect")}</button>}
                 </div>
               </div>
               <p className="mt-4 text-sm text-slate-600">{t(status.publishing_enabled ? "publishEnabled" : "publishDisabled")}</p>
@@ -212,7 +205,7 @@ export default function FacebookSettings({ locale }: { locale: "vi" | "en" }) {
                     </span>
                     {page.is_selected && <span className="text-xs font-semibold text-blue-700">{t("selected")}</span>}
                   </label>)}
-                  <button onClick={() => void selectPage()} disabled={busy || !selectedId} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{t("select")}</button>
+                  <button onClick={() => void selectPage()} disabled={busy || !selectedId} aria-busy={busy} className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{t("select")}</button>
                 </div>
               )}
             </section>

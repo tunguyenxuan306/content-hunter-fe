@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Bell, CalendarDays, CheckCircle2, Clock3, Image as ImageIcon, BriefcaseBusiness, Workflow,
   LayoutDashboard, Library, Link2, PenSquare, Settings, Share2,
 } from "lucide-react";
+import { FullPageLoading } from "@/components/LoadingState";
 
 const items = [
   ["dashboard", "dashboard", LayoutDashboard],
@@ -27,17 +28,45 @@ const items = [
 
 export default function WorkspaceShell({ locale, children }: { locale: string; children: React.ReactNode }) {
   const pathname = usePathname();
+  const [clientReady, setClientReady] = useState(false);
   const [authenticated, setAuthenticated] = useState(false);
+  const [navigating, setNavigating] = useState(false);
+  const navigationTimeout = useRef<number | null>(null);
   useEffect(() => {
-    const sync = () => setAuthenticated(Boolean(localStorage.getItem("content-hunter-token")));
+    const sync = () => {
+      try { setAuthenticated(Boolean(localStorage.getItem("content-hunter-token"))); }
+      catch { setAuthenticated(false); }
+    };
     sync();
+    setClientReady(true);
     window.addEventListener("content-hunter-auth", sync);
     window.addEventListener("storage", sync);
+    const beginNavigation = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      if (!(event.target instanceof Element)) return;
+      const anchor = event.target.closest<HTMLAnchorElement>("a[href]");
+      if (!anchor || anchor.target || anchor.hasAttribute("download")) return;
+      const destination = new URL(anchor.href, window.location.href);
+      if (destination.origin !== window.location.origin || destination.pathname.split("/")[1] !== locale) return;
+      if (destination.pathname === window.location.pathname && destination.search === window.location.search) return;
+      setNavigating(true);
+      if (navigationTimeout.current !== null) window.clearTimeout(navigationTimeout.current);
+      navigationTimeout.current = window.setTimeout(() => setNavigating(false), 15_000);
+    };
+    document.addEventListener("click", beginNavigation, true);
     return () => {
       window.removeEventListener("content-hunter-auth", sync);
       window.removeEventListener("storage", sync);
+      document.removeEventListener("click", beginNavigation, true);
+      if (navigationTimeout.current !== null) window.clearTimeout(navigationTimeout.current);
     };
-  }, []);
+  }, [locale]);
+  useEffect(() => {
+    setNavigating(false);
+    if (navigationTimeout.current !== null) window.clearTimeout(navigationTimeout.current);
+  }, [pathname]);
+
+  if (!clientReady) return <FullPageLoading locale={locale} />;
 
   if (!authenticated) return <>{children}</>;
   const label = (key: string) => ({
@@ -56,9 +85,13 @@ export default function WorkspaceShell({ locale, children }: { locale: string; c
     facebookSettings: "Facebook",
     settings: locale === "vi" ? "Cài đặt" : "Settings",
   } as Record<string, string>)[key] ?? key;
-  const active = (route: string) => route === "dashboard"
-    ? pathname === `/${locale}/dashboard`
-    : pathname === `/${locale}/${route}` || pathname.startsWith(`/${locale}/${route}/`);
+  const active = (route: string) => {
+    const target = `/${locale}/${route}`;
+    if (route === "dashboard") return pathname === target;
+    if (route === "settings" || route === "publishing") return pathname === target;
+    if (route === "history") return pathname === target || pathname === `/${locale}/publishing/history`;
+    return pathname === target || pathname.startsWith(`${target}/`);
+  };
 
   return <>
     <aside className="fixed inset-y-0 left-0 z-40 hidden w-64 flex-col border-r border-slate-200 bg-white px-3 py-5 lg:flex">
@@ -83,5 +116,6 @@ export default function WorkspaceShell({ locale, children }: { locale: string; c
       </Link>)}
     </nav>
     <div className="min-h-screen pb-16 lg:pb-0 lg:pl-64">{children}</div>
+    {navigating && <FullPageLoading locale={locale} overlay />}
   </>;
 }

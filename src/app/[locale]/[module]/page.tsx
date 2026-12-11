@@ -30,10 +30,26 @@ export default async function ModulePage({
   const messages = (await import(`../../../../messages/${locale}.json`)).default;
   if (module === "settings") {
     return (
-      <main className="min-h-screen bg-[#f4f7fb] p-6 lg:p-10">
-        <Link href={`/${locale}/settings/facebook`} className="rounded-xl border bg-white p-6 text-blue-700">
-          {messages.nav.facebookSettings}
-        </Link>
+      <main className="min-h-screen bg-[#f4f7fb] p-5 md:p-8 lg:p-10">
+        <div className="mx-auto max-w-4xl space-y-5">
+          <header>
+            <h1 className="text-2xl font-bold text-slate-900">{messages.nav.settings}</h1>
+            <p className="mt-2 text-sm text-slate-600">
+              {locale === "vi" ? "Quản lý kết nối và cấu hình tài khoản Content Hunter." : "Manage Content Hunter account connections and configuration."}
+            </p>
+          </header>
+          <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5">
+            <div>
+              <h2 className="font-semibold text-slate-900">{messages.nav.facebookSettings}</h2>
+              <p className="mt-1 text-sm text-slate-600">
+                {locale === "vi" ? "Kết nối Facebook và chọn Page đích được phép sử dụng." : "Connect Facebook and choose an authorized destination Page."}
+              </p>
+            </div>
+            <Link href={`/${locale}/settings/facebook`} className="rounded-lg bg-blue-700 px-4 py-2 text-sm font-semibold text-white">
+              {messages.nav.facebookSettings}
+            </Link>
+          </section>
+        </div>
       </main>
     );
   }
